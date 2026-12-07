@@ -42,7 +42,7 @@ CLI and the GUI are equal clients of one config + product store.
 
 ## Install
 
-FIBRA needs Python 3.9 or newer. The GUI and the interactive tuners also need a
+FIBRA needs Python 3.10 or newer. The GUI and the interactive tuners also need a
 Python built with Tk (`python -c "import tkinter"` must succeed). The python.org
 installers and conda include Tk; with Homebrew, install `python-tk` as well.
 

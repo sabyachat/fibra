@@ -77,7 +77,7 @@ tunable live through the Preview buttons.
 
 ## 1. Install
 
-**Prerequisites:** Python **3.9 or newer** and `pip`. Everything fibra needs is
+**Prerequisites:** Python **3.10 or newer** and `pip`. Everything fibra needs is
 installed by pip from the commands below — there are no non-Python system
 dependencies.
 

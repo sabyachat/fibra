@@ -52,6 +52,8 @@
 * The extract window passes the `bg2d_*` surface settings to the extraction,
   as the batch run does.
 * extract revision 4 re-keys extract and every later product.
+* Python 3.10 or newer is required (3.9 has reached end of life). Published on
+  PyPI as `fibra-ifu`; the package still imports as `fibra`.
 
 ## 0.2.6 (November 2026)
 

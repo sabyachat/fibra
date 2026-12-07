@@ -133,7 +133,14 @@ def test_no_pinhole_option():
 
 
 def test_whole_slit_noise_free_recovers_truth():
-    """On a noise-free cut the joint whole-slit fit reaches the true profile."""
+    """On a noise-free cut the joint whole-slit fit recovers the profile.
+
+    The cores are determined to better than 0.3 %. Inside a comb the wing peak
+    ratio f_l and the half width gamma trade off along a shallow valley; the
+    synthetic frames themselves are exact only to ~1e-4 of the peak (7 samples
+    per pixel), so below that level the valley floor is not unique and the
+    solution depends on floating-point details (it differs between Python
+    versions). The wing is therefore checked at the level the data define."""
     C = sg.make_frames(nfib=NF, nx=40, seed=0, noise=False)
     x = 20
     cen0 = np.array([np.polyval(c, x) for c in C["coeffs"]])
@@ -141,11 +148,11 @@ def test_whole_slit_noise_free_recovers_truth():
     st = gc.fit_cut_slit(C["flat"][:, x], cen0[o], pitch=14.0)
     live = np.ones(NF, bool); live[10] = False
     assert np.median(np.abs(st["sigma"][live[o]] / C["sigma"][o, x][live[o]] - 1)) < 0.003
-    assert abs(np.median(st["fl"] / C["fl"][o, x] - 1)) < 0.05
-    assert abs(np.median(st["gamma"] / C["gamma"][o, x] - 1)) < 0.05
+    assert abs(np.median(st["fl"] / C["fl"][o, x] - 1)) < 0.10
+    assert abs(np.median(st["gamma"] / C["gamma"][o, x] - 1)) < 0.15
     # the halo itself trades off with the constant on a slit this short (~800 rows);
     # extraction does not use it
-    assert st["rms"] < 2e-4
+    assert st["rms"] < 1e-4
 
 
 def test_group_comb_mode_still_runs(frames):
