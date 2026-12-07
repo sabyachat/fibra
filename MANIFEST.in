@@ -1,0 +1,6 @@
+include LICENSE README.md HOW_TO_RUN.md CHANGES.md CHANGES_apertures.md FIBRA_Beginners_Guide.pdf
+recursive-include configs *.yaml
+recursive-include docs *.py *.png *.pdf
+recursive-include tests *.py
+recursive-include fibra/instruments *.yaml
+global-exclude __pycache__ *.pyc

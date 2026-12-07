@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use fibra in published work, please cite it as below."
+title: "FIBRA: FIber Bundle Reduction of Astronomical spectra"
+abstract: "An instrument-agnostic reduction package for fiber-fed integral field units."
+type: software
+version: 0.2.7
+date-released: 2026-12-07
+license: MIT
+repository-code: "https://github.com/sabyachat/fibra"
+url: "https://pypi.org/project/fibra-ifu/"
+keywords:
+  - astronomy
+  - spectroscopy
+  - integral field unit
+  - fiber
+  - data reduction
+authors:
+  - family-names: Chattopadhyay
+    given-names: Sabyasachi
+    affiliation: "University of Hawai'i at Mānoa"

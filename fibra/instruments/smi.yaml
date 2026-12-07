@@ -1,0 +1,43 @@
+# SMI / SMI-300 fiber-fed IFU spectrograph (the reference instrument).
+# This file fully defines the instrument as DATA -- no Python needed.
+name: SMI
+gain: 1.0                 # e-/ADU
+read_noise: 3.5           # e-
+plate_scale: 0.1267       # arcsec / pixel
+
+default_fibermap: ./SMI300_onsky_mapping_throughput.csv
+
+# Field-dependent sky (non-telecentricity): SMI HAS it; radial law in arcmin.
+has_nontelecentricity: true
+nt_law: radial
+nt_scale: 76.0
+nt_sky_offset: 70.0
+
+# Cross-dispersion profile: Lorentzian wing of every trace (SMI Paper II, Eq. 1,
+# measured for SMI-300): P(y) = exp(-y^2/2 sigma^2) + wing_fl / (1 + (y/wing_gamma)^2).
+# Used by extract.profile: flat+wings (optimal, legacy joint) and by the fixed
+# wings of the joint G+L fit; the cores always come from the flat. For SMI-200
+# Paper II gives gamma = 11 rows: set extract.wing_gamma: 11 in the SMI-200 config.
+wing_fl: 0.03             # Lorentzian peak / core peak (eta / (1 - eta))
+wing_gamma: 13.0          # Lorentzian half width at half maximum (rows)
+
+# Sky fibers come from the fiber map (an is_sky/Type column), not a hard-coded list.
+# The old fixed list did not match the real sky fibers, so leave it empty.
+sky_fibers: []
+
+# Frame typing: how to read the frame class from FITS headers.
+header_keys:
+  type_keyword: IMAGETYP        # primary keyword giving the frame class
+  exptime_keyword: EXPTIME
+  bias:     [BIAS, ZERO]
+  dark:     [DARK]
+  flat:     [FLAT, DOMEFLAT, SKYFLAT, LAMPFLAT]
+  arc:      [ARC, COMP, COMPARISON, WAVE]
+  standard: [STD, STANDARD, FLUX]
+  science:  [OBJECT, SCIENCE, TARGET]
+
+# Per-instrument default stage parameters (merged into a fresh config at init/setup).
+defaults:
+  extract: {lower: -5.0, upper: 5.0, trace_order: 3}
+  wavecal: {cdelt: 0.482}
+  cube:    {out_arcsec_per_pixel: 0.5, core_diameter_arcsec: 1.0}

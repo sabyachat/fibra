@@ -1,0 +1,167 @@
+# ===========================================================================
+# fibra configuration. Each parameter is documented inline.
+# `fibra tune` overwrites values here; `fibra run` reads them.
+# You may also edit by hand. See HOW_TO_RUN.md for the full reference.
+# ===========================================================================
+
+instrument: SMI   # registered Spectrograph (gain, read noise, plate scale, sky fibers, NT). Unknown -> GENERIC.
+
+# stages to run, IN ORDER. Remove a line to skip a stage. extract precedes downstream; wavecal precedes fluxcal.
+stages:
+  - detproc
+  - cosrem
+  - extract
+  - wavecal
+  - flexure
+  - flatnorm
+  - illum
+  - skysub
+  - stdcor
+  - fluxcal
+  - telluric
+  - cube
+  - combine
+
+# --- file locations ---------------------------------------------------------
+paths:
+  input_dir: ./raw   # folder scanned for *.fits raw frames
+  output_dir: ./product   # all products written here (auto-created)
+  fibermap: ./SMI300_onsky_mapping_throughput.csv   # fiber map CSV (trace, sky_x, sky_y [, is_sky, illum_correction_factor, zone_coord]); blank -> instrument default
+  manifest: ''   # frame-typing manifest written by `fibra setup` (optional; lets run auto-find arc/std)
+  arc: ''   # extracted arc RSS used by wavecal (blank -> --arc on the CLI, or the manifest)
+  standard: ''   # 1-D standard-star spectrum used by fluxcal/telluric (blank -> --std, or the manifest)
+
+# --- detector pre-processing (overscan/bias/dark/gain/BPM); ORIGINATES variance 
+detproc:
+  overscan_region: null   # [y0,y1,x0,x1] overscan region (end-exclusive); null = skip overscan
+  overscan_axis: 1   # 1 = overscan columns -> per-row level | 0 = rows -> per-column
+  trim_region: null   # [y0,y1,x0,x1] science region to keep after overscan; null = keep all
+  bias_path: ''   # master bias frame to subtract; blank = none
+  dark_path: ''   # master dark frame to subtract; blank = none
+  dark_exptime: 0.0   # dark exposure time for scaling; 0 = no scaling
+  bpm_path: ''   # bad-pixel mask (nonzero = bad); blank = none
+  apply_gain: true   # convert ADU -> electrons (recommended; variance assumes electrons)
+
+# --- cosmic-ray rejection; refines the mask (var originated upstream if detproc ran) 
+cosrem:
+  method: lacosmic   # lacosmic = single-frame Laplacian | temporal = MAD across repeats
+  sigclip: 5.0   # detection threshold (robust sigma). lower=more aggressive, raise=safer
+  fiber_width: 3   # fiber spatial width (px) for the fiber-aware background; ~fiber FWHM
+  contrast: 3.0   # fine-structure contrast; raise to protect sharp line cores
+  sigma_high: 3.5   # upper clip for temporal mode ONLY (ignored by lacosmic)
+  grow: 2   # mask dilation iterations around each hit; 0 = hit pixel only
+  object_frames: []   # temporal mode ONLY: object frames to median-stack (>=3, same field, aligned); blank -> all science frames
+
+# --- trace + extraction to an RSS; PROPAGATES variance ----------------------
+extract:
+  method: boxcar   # boxcar | optimal (Horne profile-weighted) | joint (cross-talk deconvolving)
+  lower: -5.0   # lower aperture edge offset from trace centre (px, negative)
+  upper: 5.0   # upper aperture edge offset (px, positive). upper-lower ~ profile width
+  trace_order: 3   # polynomial order of the trace vs dispersion; raise for curved traces
+  nsum: 5   # dispersion columns summed when tracking a trace; raise for faint flats
+  trace_source: science   # science = trace each frame from its own continuum | flat = trace once from a flat and reuse it (recommended; the arc reuses this trace too)
+  trace_flat: ''   # continuum flat to trace from when trace_source = flat (arcs and faint frames borrow this trace)
+  ref_column: null   # dispersion column where fibers are first detected (blank = image centre); move it off a bad/saturated column
+  y_shift: 0.0   # spatial offset in pixels applied to every aperture centre; nudge the trace up (+) or down (-)
+  clip_neighbours: false   # clip apertures at neighbour midpoint to limit cross-talk; OFF (default) = Tier-0 fixed +/- aperture
+  fwhm: 3.0   # fiber profile FWHM (px) for optimal/joint extraction
+  neighbours: 2   # joint: number of adjacent fibers coupled on each side
+
+# --- wavelength solution (needs --arc and linelist); REBINS variance --------
+wavecal:
+  linelist: ./linelists/CuArNe.dat   # arc list: wavelength [intensity] per row. REQUIRED (blank -> stage skipped)
+  arc_raw: ''   # raw 2-D arc frame, BOXCAR-extracted with the science/flat trace; blank -> use paths.arc (already-extracted RSS)
+  identify_method: rascal   # line identification: rascal = Hough seed + polynomial RANSAC (most lines, no zero-point guess) | spacing = lighter spacing-vote
+  kind: legendre   # legendre | chebyshev | poly | spline3 (form of w(pixel))
+  order: 3   # fit order / spline knots; keep well below #identified lines
+  cdelt: 0.482   # APPROXIMATE dispersion (A/px) seed for autoidentify (need not be exact)
+  cdsearch: 0.1   # +/- search range (A/px) around cdelt; widen if cdelt uncertain
+  min_snr: 5.0   # min arc-line S/N; lower to use fainter lines
+  fwhm: 4.0   # expected arc-line FWHM (px); sets min peak separation
+  reidentify_mode: refit   # refit = per-fiber re-fit (best) | shift = rigid shifted reference
+  flux_conserve: true   # true = flux-conserving rebin (spectrophotometry) | false = interpolate
+  interp: linear   # linear | poly3 | poly5 | spline3 (used ONLY when flux_conserve: false)
+  wmin: 0.0   # restrict linelist to wavelength >= wmin (A); 0 = unset
+  wmax: 0.0   # restrict linelist to wavelength <= wmax (A); 0 = unset
+
+# --- sky-line flexure zero-point check (post-wavecal) -----------------------
+flexure:
+  enable: true   # measure + remove the sky-line wavelength zero-point shift
+  max_shift: 5.0   # reject sky-line matches beyond this offset (A)
+  search: 4.0   # +/- window to locate each reference sky line (A)
+  use_sky_only: true   # measure flexure on sky fibers only (true) vs all fibers
+
+# --- per-fiber spectral-response normalisation; var /= fit^2 ----------------
+flatnorm:
+  method: chebyshev   # polynomial | chebyshev | legendre | cubicspline (continuum basis)
+  order: 5   # continuum order / spline knots; raise to follow structured lamps
+  sigma: 3.0   # MAD rejection threshold while fitting the continuum
+  iters: 5   # max sigma-clip iterations
+  edge_cut: 100   # pixels masked at EACH end before fitting (detector roll-off guard)
+  apply_throughput: true   # re-impose relative fiber throughput (max-of-means, ceiling 1.0)
+
+# --- fiber-throughput / illumination correction; var /= factor^2 ------------
+illum:
+  source: fibermap   # fibermap = CSV column | flat = per-fiber flat mean | flat_sky = Tier-0 Flat/Sky ratio | none = OFF
+  csv_column: illum_correction_factor   # fiber-map column read when source: fibermap
+  flat_path: ''   # flat RSS used when source: flat (per-fiber mean) or flat_sky (central-column throughput)
+  sky_path: ''   # sky-emission RSS used when source: flat_sky (spatial profile at the brightest airglow line)
+
+# --- zoned fiber-domain sky subtraction -------------------------------------
+skysub:
+  zoning: auto   # auto = instrument coord if any else global | none = force global | instrument = require coord | fibermap = bin on zone_coord
+  num_zones: 4   # number of sky zones; 1 (or zoning: none) = one global sky model
+  continuum_order: 3   # per-fiber continuum order (to isolate sky lines)
+  continuum_type: Chebyshev   # Chebyshev | Legendre | Spline3
+  continuum_sigma: 3.0   # sigma-clip for the continuum fit (rejects emission)
+  skyline_order: 1   # order of the SPATIAL model of each sky line across fibers in a zone
+  skyline_use_all: false   # fit sky lines on all fibers (true) vs sky fibers only (false)
+  master_iterations: 5   # iterations of the sigma-clipped mean for the master sky continuum
+  master_sigma: 3.0   # clip threshold for the master sky continuum
+  min_sky_per_zone: 6   # min sky fibers per zone; edges widen to satisfy this
+
+# --- standard-star extraction (2-D Moffat over fibers -> 1-D spectrum) ------
+stdcor:
+  n_bins: 30   # wavelength bins for the Moffat centroid/width tracks (ADR + seeing)
+  radius_pitch_factor: 4.0   # star aperture radius = factor x median fiber pitch
+
+# --- absolute flux calibration (needs --std and catalog); var x= factor^2 ---
+fluxcal:
+  catalog: ./standards/feige34.dat   # standard catalog: wavelength, F_lambda*1e-17. REQUIRED (blank -> skipped)
+  extinction: ''   # atmospheric extinction table (wavelength, mag/airmass); blank = none
+  telescope_diameter_m: 2.0   # primary mirror diameter (m) -> collecting area. SET TO YOURS.
+  function: spline3   # spline3 | legendre | chebyshev (sensitivity-curve basis, log-F_nu)
+  order: 6   # sensitivity fit order / spline knots
+  low_reject: 2.5   # lower sigma rejection on sensitivity points (drops telluric bands)
+  high_reject: 2.5   # upper sigma rejection on sensitivity points
+  niter: 5   # sensitivity-fit rejection iterations
+  band_width: 30.0   # band (A) averaged around each catalog wavelength when sampling the std
+
+# --- telluric-absorption correction; var /= T^2 -----------------------------
+telluric:
+  source: standard   # standard = derive from the standard star | file = read transmission_path | none = OFF
+  transmission_path: ''   # transmission table (wavelength, T) when source: file
+  fit_order: 5   # standard-continuum fit order when source: standard
+  floor: 0.02   # minimum transmission used (avoids divide-by-zero blow-ups)
+
+# --- datacube reconstruction; THREADS inverse-variance (+DAR/covariance/WCS) 
+cube:
+  method: gaussian   # gaussian = Shepard/MaNGA weighting (smooth) | drizzle = area overlap
+  out_arcsec_per_pixel: 0.5   # output spaxel size (arcsec); smaller = finer, lower S/N each
+  core_diameter_arcsec: 1.0   # fiber core diameter on sky (arcsec)
+  gaussian_sigma_arcsec: 0.7   # Gaussian kernel sigma (arcsec); used only when method: gaussian
+  rlim_arcsec: 1.6   # max radius (arcsec) a fiber contributes to a spaxel (~2-3x sigma)
+  use_broadcasting: false   # true = vectorised (faster, more memory)
+  dar_correct: false   # register wavelength planes for differential atmospheric refraction
+  parallactic_angle: 0.0   # DAR direction (deg E of N)
+  ref_wave: 0.0   # DAR reference wavelength (A); 0 = median of the axis
+  covariance: false   # compute the per-channel covariance factor (median stored in header)
+  celestial_wcs: false   # write an RA/Dec(TAN)+wavelength WCS (needs RA/DEC in header)
+  position_angle: 0.0   # field position angle (deg) for the celestial WCS
+
+# --- register + stack dithered exposures into one cube ----------------------
+combine:
+  method: manual   # manual = stack (or use offsets_file) | auto = white-light centroids
+  astrometry_file: null   # optional FITS bintable of per-fiber X_arcsec, Y_arcsec
+  offsets_file: null   # optional FITS/CSV of per-exposure X_offset, Y_offset, flux_scale
+  aperture_radius_pixels: 5.0   # photometry aperture for auto centroid registration

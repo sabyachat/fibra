@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.venv/
+venv/
+
+# Data and reduction products: never commit observations
+*.fits
+*.fit
+*.fits.gz
+*.fz
+*.npz
+outputs/
+products/
+work/
+*.log
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

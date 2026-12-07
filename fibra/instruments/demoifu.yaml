@@ -1,0 +1,33 @@
+# DEMOIFU -- a second, DIFFERENT instrument, defined purely as data to validate
+# that the package is instrument-agnostic (reduce another instrument with no code).
+# It is TELECENTRIC (no field-dependent sky) and has a coarser detector and a
+# different header convention than SMI.
+name: DEMOIFU
+gain: 1.5                 # e-/ADU   (different detector)
+read_noise: 4.2           # e-
+plate_scale: 0.25         # arcsec / pixel (coarser sampling)
+
+default_fibermap: ./demoifu_fibermap.csv
+
+# Telecentric: sky does NOT vary across the field -> skysub uses one global sky.
+has_nontelecentricity: false
+nt_law: none
+
+# This instrument flags sky fibers in its fiber map (is_sky column), so no list here.
+sky_fibers: []
+
+header_keys:
+  type_keyword: OBSTYPE         # different keyword than SMI
+  exptime_keyword: EXPOSURE
+  bias:     [bias]
+  dark:     [dark]
+  flat:     [flat, twilight]
+  arc:      [arc, calib]
+  standard: [specphot, standard]
+  science:  [object, sci]
+
+defaults:
+  extract: {lower: -4.0, upper: 4.0, trace_order: 2}
+  wavecal: {cdelt: 1.0}
+  skysub:  {zoning: none}        # telecentric -> a single global sky
+  cube:    {out_arcsec_per_pixel: 0.6, core_diameter_arcsec: 1.5}
