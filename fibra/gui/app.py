@@ -61,6 +61,7 @@ STAGE_FILE_REQS: Dict[str, List[tuple]] = {
                  ("detproc", "dark_path", "Dark frame", "file"),
                  ("detproc", "bpm_path", "Bad-pixel mask", "file")],
     "cosrem":   [],
+    "traceflex": [("extract", "trace_flat", "Trace flat (its profile model is the reference)", "file")],
     "extract":  [("paths", "fibermap", "Fiber map CSV", "file"),
                  ("extract", "trace_flat", "Trace flat (if trace_source=flat)", "file"),
                  ("crosstalk", "pinhole", "Pinhole frame for wing cross-talk (optional)", "file"),
@@ -86,7 +87,7 @@ STAGE_FILE_REQS: Dict[str, List[tuple]] = {
 
 
 # Chain order used by the Help tab's per-stage guide.
-_HELP_CHAIN = ("detproc", "cosrem", "extract", "flatfield", "wavecal",
+_HELP_CHAIN = ("detproc", "cosrem", "traceflex", "extract", "flatfield", "wavecal",
                "flexure", "skysub", "stdcor", "fluxcal", "telluric", "cube")
 
 
@@ -98,7 +99,7 @@ def gui_help_text() -> str:
     it can be generated and checked without a display."""
     suffix = {k: v[1] for k, v in STAGE_META.items()}
     flow = "  " + " -> ".join(STAGE_TITLES[k] for k in
-                              ("detproc", "cosrem", "extract", "flatfield", "wavecal"))
+                              ("detproc", "cosrem", "traceflex", "extract", "flatfield", "wavecal"))
     flow += "\n     -> " + " -> ".join(STAGE_TITLES[k] for k in
                                        ("flexure", "skysub", "fluxcal", "telluric", "cube"))
     stage_lines = "\n".join(
@@ -122,7 +123,7 @@ def gui_help_text() -> str:
         "Instrument-agnostic reduction for fiber-fed integral-field spectrographs.\n"
         "\n"
         "NEW HERE? THE SHORT VERSION\n"
-        "  (The illustrated FIBRA_Beginners_Guide.pdf in the package walks all\n"
+        "  (The illustrated Beginner's Guide, docs/manuals/ in the repository, walks all\n"
         "  of this with pictures; every topic on the left documents one tab,\n"
         "  window or stage down to each button and parameter.)\n"
         "  FIBRA turns raw telescope files from a fiber-fed IFU into a 3-D data\n"

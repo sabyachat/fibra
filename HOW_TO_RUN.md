@@ -11,11 +11,15 @@ often the fastest way to set parameters you already know.
 
 ---
 
-> **Two companion references ship with FIBRA:** the illustrated
-> **`FIBRA_Beginners_Guide.pdf`** (step-by-step with real window captures,
-> which-knob-by-how-much recipes and end-to-end scenarios) and the **in-app
-> Help tab**, an IRAF-style topic browser documenting **every button and
-> every parameter** of every tab, window and stage.
+> **Companion references** (in [`docs/manuals/`](docs/manuals), listed in
+> [`docs/README.md`](docs/README.md)): the illustrated **Beginner's Guide**
+> (step-by-step with real window captures, which-knob-by-how-much recipes and
+> end-to-end scenarios), the **User Manual** (what every stage computes, with
+> its equations and measured consequences of each parameter), the **Practice
+> Manual** and the interactive **Reduction Studio** (a guided reduction of a
+> real SMI-300 data set in the browser). In the GUI, the **Help tab** is an
+> IRAF-style topic browser documenting **every button and every parameter** of
+> every tab, window and stage.
 
 ## 0. Complete beginner? Start here
 
@@ -645,6 +649,8 @@ blank/`null` it is effectively a gain-and-variance step.
 | `dark_exptime` | float | `0.0` | Exposure time of the dark, for scaling to the science EXPTIME. `0` = no scaling. |
 | `bpm_path` | str | `""` | Bad-pixel mask (nonzero = bad); blank = none. |
 | `apply_gain` | bool | `true` | Convert ADU → electrons (recommended; the variance model assumes electrons). |
+| `chip_gaps` | blank \| `none` \| `auto` \| `lo-hi,lo-hi` | blank | Chip gaps of a mosaic detector, masked in the raw frame. Blank = the instrument description (`chip_gaps`, `chip_gap_axis`, `chip_gap_pad`; SMI: `auto`); `auto` = runs of zero-filled columns of a mosaicked frame; a list = unbinned raw-frame pixels (divided by the `CCDSUM` binning). The mask goes through extraction, moves with each fiber's wavelength solution at wavecal, and is honoured by the flat normalisation, the sky continuum and cross-fiber line fits, the sensitivity, the telluric continuum and the cube resampling. |
+| `chip_gap_pad` | int | `-1` | Pixels added on each side of every gap; -1 = the instrument description (SMI: 2). |
 | `orient` | `none` \| `transpose` \| `flipx` \| `flipy` \| `rot90` \| `rot180` \| `rot270` | `none` | Reorient the raw frame into the pipeline's canonical layout — **dispersion along columns (x), fibers stacked along rows (y)**. The rest of the pipeline (tracing, extraction) assumes that layout, so instruments whose detector is transposed or flipped set this to match. Combine ops left-to-right with `+` (e.g. `transpose+flipx`). Applied **after** overscan/trim/bias/dark, so those regions are always given in native (raw-frame) detector coordinates. |
 
 ### `cosrem` — cosmic-ray rejection (refines mask; originates variance if detproc didn't)
@@ -657,6 +663,53 @@ blank/`null` it is effectively a gain-and-variance step.
 | `contrast` | float | `3.0` | Fine-structure contrast: a candidate must exceed the local fine-structure image by this factor. **Raise** to avoid clipping line cores; **lower** to be more aggressive. |
 | `sigma_high` | float | `3.5` | Upper clip threshold for `temporal` mode only. Ignored by `lacosmic`. |
 | `grow` | int | `2` | Mask dilation iterations around each flagged pixel. **Increase** to also mask CR wings; `0` masks only the hit pixel. |
+
+### `traceflex` — trace flexure, before extraction
+
+Science frames are taken hours from their flat; the traces move (flexure) and
+the profile can broaden (defocus). Neither is modelled in the extraction. This
+stage, between `cosrem` and `extract`, measures both on every on-sky frame from
+the night-sky lines, which every fibre carries: at a sky-line column, with the
+continuum along the dispersion removed, the cut shows the traces as they sit in
+this frame.
+
+* *Offset*: a rigid offset of all traces, fitted with the profile model of the
+  flat (`joint_glprofile.npz`, built once from the trace flat, for every
+  extraction method) at the `nlines` brightest lines; the median and its
+  error are reported.
+* *Expected cross-talk*: a unit trace of the flat profile, moved by that
+  offset, is extracted with the unmoved profiles by the configured method; the
+  change of the light found in the neighbours and of the trace's own flux is
+  reported. This uses the flat model, not the science.
+* *Decision* (`apply`): ask / auto / yes / no. The correction moves the science
+  traces that `extract` uses; the image is not resampled (no interpolation of
+  the data), and the flat keeps its own traces.
+* *Width*: each fibre's core width refitted at the same lines, against the same
+  estimator applied to the flat (so what the model leaves out cancels), as the
+  ratio of Gaussian-equivalent widths. The tolerable width change is the one
+  whose effect, from the flat model, reaches `width_tolerance`. The width's
+  error comes from its scatter over the line columns (fibres measured at
+  fewer than three columns are not judged), and fibres beyond the tolerable
+  change by more than twice that error are listed; the table
+  `<frame>_tracereg.csv` gives `fiber, width_ratio, width_err, flagged`. Mitigation: exclude them (`fiber, exclude`) or shrink their
+  apertures in `extract.aperture_file`.
+* *Record*: header cards `TRREGOFF`, `TRREGERR`, `TRREGN`, `TRREGXT`,
+  `TRREGAPP`, `TRREGHOW`, `TRWIDMED`, `TRWIDTOL`, `TRWIDNFL`, `TRWIDFL` on the
+  `<frame>_tflex.fits` image (carried into every later product); a history
+  line; `<frame>_tracereg.csv` (width ratio and flag per fibre); the QA table
+  picks up the offset, the decision and the flagged count.
+
+Frames without sky lines (flats, very short exposures) report "no sky lines"
+and pass unchanged. The wavelength flexure (a shift along the dispersion) is
+the separate `flexure` stage after `wavecal`.
+
+| Parameter | Type / values | Default | Description & how to change |
+|---|---|---|---|
+| `enable` | bool | `true` | Measure the trace flexure of every on-sky frame. |
+| `apply` | `ask` \| `auto` \| `yes` \| `no` | `ask` | `ask`: report the offset and the expected cross-talk, then ask at the terminal (without a terminal: as `auto`). `auto`: correct when the expected change exceeds `threshold`. `yes`/`no`: always / never correct (still measured and reported). |
+| `threshold` | float | `0.005` | `auto`: correct when the offset changes the light in a neighbour, or the fiber's own flux, by more than this fraction (from the flat model). |
+| `nlines` | int | `10` | Brightest sky lines used for the offset and the widths. |
+| `width_tolerance` | float | `0.01` | Fibers whose width change has an effect above this fraction on the flux or the cross-talk (from the flat model), by more than twice the width's measurement error, are flagged. |
 
 ### `extract` — trace + extraction to an RSS (propagates variance)
 
@@ -723,12 +776,24 @@ table):
   then a joint Levenberg-Marquardt fit of all amplitudes, centres, widths, the
   slit polynomials of f_l and log γ, the halo and the constant, started from
   several halo widths. The QA plot shows the whole-slit model and its residual
-  at the middle cut. About 25 s per cut for 250 traces.
-* Alternatively the wings can be held at the instrument description's values
-  (`joint_wings: fixed`; `wing_fl`, `wing_gamma` in the instrument YAML, SMI:
-  f_l 0.03 and γ 13 rows from SMI Paper II, overridable with
-  `extract.wing_fl` / `extract.wing_gamma`). Pinhole data are never used for
-  the profile.
+  at the middle cut. About 25 s per cut for 250 traces. The wing is constrained
+  where the summed-wing pedestal is not constant: the slit ends, the gaps
+  between slit blocks and the fibres next to dead fibres (the log lists how many
+  of each the slit has).
+* *Flat-topped core* (`joint_core`). The image of a uniformly lit fibre face is
+  a disc; its chord profile 2√(r_d² − y²) convolved with a Gaussian of width σ
+  is flat-topped. A Gaussian core fitted to such a profile leaves the shoulders
+  to the wing and drives f_l toward zero. `disc` fits the disc radius r_d along
+  the slit (Legendre, `joint_slit_order`) and σ per trace; `auto` (default) fits
+  both cores at the middle cut and takes the disc when it lowers the
+  residual rms by more than 20 %. On real SMI-300 flats the disc core leaves
+  0.6–1.2 % residuals where a Gaussian core leaves ±5 %.
+* `profile: flat+wings` (optimal, legacy joint) takes each fiber's wing from
+  the same whole-slit fit of the flat. The instrument description's wing
+  (`wing_fl`, `wing_gamma`; SMI Paper II measured f_l 0.03, γ 13 rows for
+  SMI-300 as a demonstration) is used only with `joint_wings: fixed`, or as
+  the fallback of `flat+wings` when no flat can be fitted. Pinhole data are
+  never used for the profile.
 * *Extraction*: every column is solved group by group, each group with enough
   neighbours on either side to cover the wing reach; only the group's own
   traces are kept. Weights use the CCD variance of the full model, and the
@@ -884,9 +949,10 @@ continuum with no sky lines in it.
 | `neighbours` | int | `3` | Legacy joint only (`joint_model: legacy`): adjacent fibers coupled on each side in the banded solve. Couplings beyond are left out of the normal matrix; the SMI Lorentzian wing reaches the third neighbour, so keep 3 for SMI. |
 | `joint_model` | `gl` \| `legacy` | `gl` | `gl`: Gaussian core + Lorentzian wing per trace, calibrated on the trace flat (SMI Paper II). `legacy`: the 0.2.6 joint (Gaussian of `fwhm`, or `profile`), now with the full-inverse variance and no cross-talk correction on top. |
 | `joint_wings` | `auto` \| `flat` \| `fixed` \| `none` | `auto` | Source of the Lorentzian wing. `flat`: from the flat itself, with a forward model of the whole slit at every cut (see below). `fixed`: the wing of the instrument description (`wing_fl`, `wing_gamma`). `none`: Gaussian only. `auto`: `flat`. Pinhole data are never used. |
-| `joint_slit_order`, `joint_halo`, `joint_halo_q` | int, bool, float | `2`, `true`, `0.53` | Wings `flat`: Legendre order of f_l and log γ along the slit; include the Paper II scattered-light halo (Moffat, power-law index `joint_halo_q`) in the whole-slit model. |
-| `profile` | `gaussian` \| `flat` \| `flat+wings` | `gaussian` | Cross-dispersion profile of `optimal` and the legacy joint: a Gaussian of `fwhm`; each fiber's Gaussian core per column from the trace flat; or that core plus the Lorentzian wing of the instrument description (`wing_fl`, `wing_gamma`). Never measured on a pinhole. |
-| `wing_fl` | float | `0` | Lorentzian wing peak / core peak (SMI Paper II f_l = η/(1−η)) for `profile: flat+wings` and `joint_wings: fixed`; 0 = the instrument description (SMI: 0.03). |
+| `joint_slit_order`, `joint_halo`, `joint_halo_q` | int, bool, float | `2`, `true`, `0.53` | Wings `flat`: Legendre order of f_l, log γ (and r_d) along the slit; include the Paper II scattered-light halo (Moffat, power-law index `joint_halo_q`) in the whole-slit model, so it is not absorbed into the wing. |
+| `joint_core` | `auto` \| `gaussian` \| `disc` | `auto` | Core of every trace (wings `flat`): `gaussian` as in Paper II; `disc` = flat-topped, the fibre-face disc (radius r_d) convolved with a Gaussian; `auto` = the one that fits the flat better at the middle cut (disc when it lowers the residual rms by more than 20 %). |
+| `profile` | `gaussian` \| `flat` \| `flat+wings` | `gaussian` | Cross-dispersion profile of `optimal` and the legacy joint: a Gaussian of `fwhm`; each fiber's Gaussian core per column from the trace flat; or that core plus each fiber's Lorentzian wing fitted on the same flat (whole-slit model; the instrument's `wing_fl`, `wing_gamma` only with `joint_wings: fixed` or when no flat can be fitted). Never measured on a pinhole. |
+| `wing_fl` | float | `0` | Fixed Lorentzian wing peak / core peak (SMI Paper II f_l = η/(1−η)) for `joint_wings: fixed` (and the `flat+wings` fallback); 0 = the instrument description (SMI: 0.03). |
 | `wing_gamma` | float | `0` | Lorentzian wing half width (rows), same use; 0 = the instrument description (SMI-300: 13). Paper II gives 11 rows for SMI-200: set `wing_gamma: 11` in the SMI-200 configuration. |
 | `joint_segment` | int | `16` | Traces per group, for the calibration comb fit and the extraction solve (Paper II: 16). |
 | `joint_ncuts`, `joint_cut_half`, `joint_order` | int | `9`, `10`, `3` | Calibration: flat cuts, columns median-combined either side of a cut, Legendre order of the profile parameters along the dispersion. |
@@ -894,7 +960,7 @@ continuum with no sky lines in it.
 | `joint_background` | `gaps` \| `surface` \| `none` \| `constant` \| `linear` \| `quadratic` | `gaps` | `gaps`: smooth 2D background measured on trace-free rows (slit gaps and ends) from the residual of the traces model, iterated `joint_bg_iter` times. `surface`: subtract the `bg2d_anchors` surface first. `constant`/`linear`/`quadratic`: a polynomial per group in the solve — in a packed comb these trade off with a common offset or trend of the amplitudes; only for groups that contain gaps. |
 | `joint_shift`, `joint_shift_range` | `none` \| `frame`, float | `none`, `4` | `frame`: fit one rigid offset of all traces against the frame before the solve (trace flexure between flat and science, Paper II App. B). |
 | `joint_clip` | float | `0` | Reject pixels more than this many sigma from the model and solve again (0 = off). |
-| `aperture_file` | path | `""` | Per-fiber apertures on top of `lower`/`upper`: a CSV with `fiber, col, centre, lower, upper` (col `-1` = all wavelengths; up to 50 wavelength knots per fiber, interpolated between them) or the symmetric `fiber, col, centre, half`. The extract tuner writes it as `apertures.csv` (click-and-drag editing, table editor, one-click "Same aperture at all λ", contamination map); `fibra apertures <config>` writes a template. (boxcar/optimal) |
+| `aperture_file` | path | `""` | Per-fiber apertures on top of `lower`/`upper`: a CSV with `fiber, col, centre, lower, upper` (col `-1` = all wavelengths; up to 50 wavelength knots per fiber, interpolated between them) or the symmetric `fiber, col, centre, half`. A row `fiber, exclude` masks that fiber in the extracted spectra (all methods; a joint extraction keeps it in the model). Excluding a fiber or shrinking its aperture is the mitigation for a fiber flagged by the width check. The extract tuner writes it as `apertures.csv` (click-and-drag editing, table editor, one-click "Same aperture at all λ", contamination map); `fibra apertures <config>` writes a template. (boxcar/optimal) |
 | `aploss_correct` | bool | `false` | Aperture-loss correction: every extracted spectrum (science, standard, flat and arc, so the chain stays consistent) is divided by the fraction of the fiber's light its aperture enclosed, computed from the pinhole cross-dispersion profile of the fiber's slit zone. |
 | `aploss_profile` | path | `""` | Profile for `aploss_correct`: a pinhole exposure (FITS) or saved pinhole model (`.npz`, the model the cross-talk correction builds), the flat fits of the contamination map (`contamination_fits.npz`), or `flat` (fit the trace flat, cached as `aploss_flat_fits.npz`). Blank falls back to `crosstalk.pinhole` or the cached `crosstalk_model.npz`, then to `flat`. |
 | `aploss_ee` | float | `0.98` | Enclosed-energy fraction of the pinhole profile that defines the fiber's total light (equal tails of 1% are excluded). |
@@ -1368,6 +1434,14 @@ from a file, then divides the science by it. With `source: standard` it reuses t
 | `fit_order` | int | `5` | Order of the standard-continuum fit when `source: standard`. Raise for structured standards. |
 | `floor` | float | `0.02` | Minimum transmission used when dividing (prevents blow-ups in deep band cores). |
 | `bands` | list of [lo,hi] | `[]` | Telluric absorption band windows (Å), e.g. `[[6860,6960],[7590,7710]]`. Empty = a built-in **optical/NIR** O₂/H₂O set. **Set this to match your wavelength coverage.** |
+| `airmass_scaling` | bool | `true` | Scale the transmission to the science airmass, band by band: T_sci = T_std^((X_sci/X_std)^β). Unsaturated bands scale linearly with airmass (β = 1); saturated line cores grow more slowly (β ≈ 0.5–0.6). |
+| `beta_o2`, `beta_h2o` | float | `0.55`, `0.60` | Airmass power β of the O₂ bands (γ, B, A) and of the H₂O bands (every window that is not an O₂ band). |
+| `fit_water` | bool | `false` | Also fit a scale of the water exponent on the science: water vapour changes in time and direction independently of airmass. The scale that leaves the median science spectrum smoothest across each water band is taken. |
+| `airmass_keyword` | str | `AIRMASS` | Header keyword of the airmass (falls back to `AIRMASS`, `SECZ`). |
+| `file_airmass` | float | `0` | `source: file`: airmass at which the transmission file applies (0 = used unscaled). |
+
+The exponents applied are recorded as `TELEXO2`, `TELEXH2O` (with `TELXSCI`,
+`TELXREF`, `TELBO2`, `TELBH2O` and, with `fit_water`, `TELWSCL`).
 
 `telluric.sky_bridge` (default on): when the transmission is derived from
 the standard, it is bridged across the sky-line wavelength ranges skysub

@@ -59,23 +59,29 @@ def fig_concept():
 
 # ------------------------------------------------------------- pipeline flow
 def fig_flow():
-    steps = [("raw frame", ""), ("detproc", "_proc"), ("cosrem", "_cr"),
-             ("extract", "_rss"), ("flatfield", "_ff"), ("wavecal", "_wcal"),
-             ("flexure", "_flex"), ("skysub", "_ss"), ("fluxcal", "_fluxcal"),
-             ("telluric", "_tell"), ("cube", "_cube")]
-    fig, ax = plt.subplots(figsize=(9.5, 1.9)); ax.axis("off")
+    steps = [("raw frame", ""), ("detproc", "_proc"), ("cosrem", "_cr"), ("traceflex", "_tflex"),
+             ("extract", "_rss"), ("flatfield", "_ff"), ("wavecal", "_wcal"), ("flexure", "_flex"),
+             ("skysub", "_ss"), ("fluxcal", "_fluxcal"), ("telluric", "_tell"), ("cube", "_cube")]
+    fig, ax = plt.subplots(figsize=(7.0, 2.6)); ax.axis("off")
     ax.set_xlim(0, 1); ax.set_ylim(0, 1)
-    n = len(steps); w = 0.082
+    per = 6; w, h = 0.125, 0.2
+    pos = []
     for i, (s, suf) in enumerate(steps):
-        x = 0.005 + i * (0.995 - w) / (n - 1)
-        box(ax, x, 0.35, w, 0.34, s, fc="#eef3fa" if suf else "#fde9d9", fs=7.5)
+        row, col = divmod(i, per)
+        x = 0.01 + col * (0.98 - w) / (per - 1)
+        y = 0.68 - row * 0.42
+        pos.append((x, y))
+        box(ax, x, y, w, h, s, fc="#eef3fa" if suf else "#fde9d9", fs=9.5)
         if suf:
-            ax.text(x + w / 2, 0.22, suf, ha="center", fontsize=6.6, color="#456")
-        if i:
-            arrow(ax, x - 0.012, 0.52, x, 0.52)
-    ax.text(0.5, 0.02, "each stage writes '<frame><suffix>.fits' into the output folder "
-            "(combine → combined_rss.fits is a separate, optional step)",
-            ha="center", fontsize=7.5)
+            ax.text(x + w / 2, y - 0.08, suf, ha="center", fontsize=9, color="#456")
+        if i and col:
+            arrow(ax, pos[i - 1][0] + w + 0.004, y + h / 2, x - 0.004, y + h / 2)
+    x5, y5 = pos[per - 1]; x6, y6 = pos[per]
+    ym = 0.5 * (y5 - 0.1 + y6 + h)
+    ax.plot([x5 + w / 2, x5 + w / 2, x6 + w / 2], [y5 - 0.11, ym, ym], color="#456", lw=1)
+    arrow(ax, x6 + w / 2, ym, x6 + w / 2, y6 + h + 0.01)
+    ax.text(0.5, 0.0, "each stage writes '<frame><suffix>.fits' into the output folder\n"
+            "(combine → combined_rss.fits is a separate, optional step)", ha="center", fontsize=9)
     save(fig, "flow.png")
 
 
@@ -279,7 +285,7 @@ def fig_tabs():
             "Detect frame types   List frames   Save manifest",
             "Frame types table (bias / flat / arc / science …)"]),
         "tab_stages.png": ("Stages & Files tab", [
-            "Stages to run:  [x] detproc [x] cosrem [x] extract … [x] cube   All / None",
+            "Stages to run:  [x] detproc [x] cosrem [x] traceflex [x] extract … [x] cube   All / None",
             "Files needed by the selected stage(s):",
             "  arc            [path]  Browse…      (red = missing)",
             "  line list      [path]  Browse…",

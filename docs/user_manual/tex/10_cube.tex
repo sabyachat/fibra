@@ -1,0 +1,39 @@
+\section{Data cube (\code{cube})}\label{sec:cube}
+
+\emph{Module} \code{fibra.core.cube}. \emph{Input} the final spectra (\code{\_tell}) and the fiber map. \emph{Output} a cube of flux and inverse variance on a regular spatial grid with a world coordinate system (\code{\_cube}).
+
+\subsection{Grid}
+
+Fiber positions $(x_i,y_i)$ in arcsec come from the fiber map, aligned to the RSS rows by trace id; with \p{objects\_only}, sky fibers are left out. The grid has square spaxels of \p{out\_arcsec\_per\_pixel} (or, with \p{pixel\_shape} = \code{hexagon}, centres on a hexagonal lattice with rows $\sqrt3/2$ spaxels apart and odd rows offset by half a spaxel). Its origin is the smallest fiber coordinate, and it extends to the largest plus a single core diameter, unless \p{x\_min}, \p{x\_max}, \p{y\_min} and \p{y\_max} fix the limits (fibers outside are dropped; equal limits mean automatic).
+
+\subsection{Reconstruction}
+
+Each fiber spreads its flux over the spaxels $s$ near it with a weight $w_{is}$:
+\begin{description}[style=nextline,leftmargin=1.2em]
+\item[\code{gaussian}] (modified Shepard, after Law et al.\ 2016) $w_{is}=\exp(-r_{is}^2/2\sigma_k^2)$ for $r_{is}\le$ \p{rlim\_arcsec} and 0 beyond, with $\sigma_k=$ \p{gaussian\_sigma\_arcsec} and $r_{is}$ the distance from the fiber to the spaxel centre;
+\item[\code{drizzle}] $w_{is}$ is the fraction of spaxel $s$ covered by the fiber core of diameter \p{core\_diameter\_arcsec}, computed on a sub-grid on which the core spans about 100 sub-pixels.
+\end{description}
+At each wavelength, with the fibers whose flux is defined at that wavelength,
+\begin{equation}f_s=\sum_i f_i\,w'_{is},\qquad w'_{is}=\alpha_i\frac{w_{is}}{\sum_jw_{js}},\qquad {\rm ivar}_s=\Bigl(\sum_i\frac{w_{is}'^2}{{\rm ivar}_i}\Bigr)^{-1},\label{eq:cube}\end{equation}
+with $\alpha_i=1/(\pi r_{\rm core}^2)$ in spaxel units for the Gaussian kernel and $\alpha_i=1/\sum_sw_{is}$ for the drizzle. The spaxel value is thus a weighted mean of the fibers' fluxes scaled from the area of a fiber core to the area of a spaxel. A fiber with zero inverse variance makes the inverse variance of every spaxel it touches zero. The computation keeps each fiber's footprint and works through the wavelengths in chunks, so its memory does not grow with the number of fibers times the number of spaxels.
+
+\subsection{Differential atmospheric refraction}
+
+With \p{dar\_correct}, the refraction $R(\lambda)$ is computed from Filippenko (1982) for the temperature, pressure and water-vapour pressure \p{dar\_temperature}, \p{dar\_pressure} and \p{dar\_water\_vapour}, at the zenith distance of the frame's airmass. The offsets $R(\lambda)-R(\lambda_{\rm ref})$ from the reference wavelength \p{ref\_wave} (the median wavelength when 0) point along \p{parallactic\_angle}, and each cube plane is shifted back by linear interpolation; the inverse-variance plane is shifted the same way. The correction acts after the gridding, which is valid because the kernel is the same at every spaxel.
+
+\begin{caution}Up to fibra 0.2.3 the dispersion term of Filippenko's formula, which gives $(n-1)\times10^6$, was scaled by $10^{-8}$ instead of $10^{-6}$, so the correction was about a hundred times too small. Version 0.2.4 uses $10^{-6}$. At the practice airmass (<<cube/dar/airmass|f2>>) the code now gives a refraction of <<derived/dar_fibra_R6580|f2>>$''$ at 6580\,\AA{} (Filippenko's formula: <<derived/dar_filip_R6580|f2>>$''$), and a differential shift of <<derived/dar_fibra_practice|f2>>$''$ across the practice range (<<derived/dar_filip_practice|f2>>$''$; from 4000 to 7510\,\AA, <<derived/dar_filip_blue|f2>>$''$). Cubes made with a version up to 0.2.3 and \p{dar\_correct} on carry a negligible correction and should be remade.\end{caution}
+
+\subsection{Covariance and coordinates}
+
+Neighbouring spaxels share fibers, so their errors are correlated, and the inverse variance of Eq.~\ref{eq:cube} describes single spaxels only. With \p{covariance}, the stage computes for a $3\times3$-spaxel aperture at the grid centre the ratio of the exact error of the summed spectrum, $\sqrt{\sum_i(\sum_{s\in{\rm ap}}w'_{is})^2/{\rm ivar}_i}$, to the error from the spaxel inverse variances alone, and stores its median over wavelength as \code{COVARMED}. The cube always carries a wavelength axis (\code{CTYPE3 = AWAV}), so a viewer's plane slider reads in \AA. With \p{celestial\_wcs} and RA and Dec in the header, the spatial axes are a tangent-plane projection about the fiber-map origin, rotated by \p{position\_angle}; otherwise they are linear offsets in arcsec. A linear WCS does not express the offset rows of a hexagonal grid; the header notes this and the WCS describes the even rows.
+
+
+\begin{measured}The object fibers of the practice field have a pitch of <<cube/pitch|f2>>$''$ and cores of <<cube/delivered/core|f2>>$''$, a filling factor of <<cube/fill|f2>>. A point source with a Gaussian PSF was placed at nine positions within a single pitch cell, each fiber receiving the flux of the PSF over its core, and reconstructed with the practice grid. For a seeing FWHM of 1.2$''$ the reconstructed FWHM is <<cube/sigma/1.2_0.4/fwhm|f2>>$''$ with $\sigma_k=0.4''$, <<cube/sigma/1.2_0.7/fwhm|f2>>$''$ with the practice 0.7$''$ and <<cube/sigma/1.2_1.2/fwhm|f2>>$''$ with 1.2$''$ (for a seeing of 0.8$''$: <<cube/sigma/0.8_0.4/fwhm|f2>>, <<cube/sigma/0.8_0.7/fwhm|f2>> and <<cube/sigma/0.8_1.2/fwhm|f2>>$''$). The spaxel size has no effect on it (<<cube/scale/0.25/fwhm|f2>>$''$ at 0.25$''$, <<cube/scale/1.0/fwhm|f2>>$''$ at 1$''$). The cut-off radius does: <<cube/rlim/1.0/fwhm|f2>>$''$ at 1.0$''$ and <<cube/rlim/3.0/fwhm|f2>>$''$ at 3.0$''$; the drizzle gives <<cube/method/drizzle/fwhm|f2>>$''$. The FWHM depends on where the source falls relative to the fibers: <<cube/sigma/0.8_0.7/fwhm_min|f2>>--<<cube/sigma/0.8_0.7/fwhm_max|f2>>$''$ over the nine positions for a 0.8$''$ seeing, <<cube/sigma/1.8_0.7/fwhm_min|f2>>--<<cube/sigma/1.8_0.7/fwhm_max|f2>>$''$ for 1.8$''$. So does the recovered total flux, <<cube/sigma/0.8_0.7/total_min|f2>>--<<cube/sigma/0.8_0.7/total_max|f2>> of the input for 0.8$''$ and <<cube/sigma/1.8_0.7/total_min|f2>>--<<cube/sigma/1.8_0.7/total_max|f2>> for 1.8$''$: with gaps between the cores, a source much smaller than the pitch is sampled unevenly. On the galaxy, the peak of the H$\alpha$ map is <<expected/cube/0.5/peak|f0>>, <<expected/cube/0.7/peak|f0>> and <<expected/cube/1.2/peak|f0>> (in $10^{-17}$\,erg\,s$^{-1}$\,cm$^{-2}$\,\AA$^{-1}$ per spaxel) for $\sigma_k$ of 0.5, 0.7 and 1.2$''$, while the total stays within 1.3\,\%. The covariance factor of a $3\times3$ aperture is <<cube/covar/0.5|f2>> at $\sigma_k=0.5''$ and <<cube/covar/1.2|f2>> at 1.2$''$: the error of a spectrum summed over $3\times3$ spaxels is <<cube/covar/0.5|f1>>--<<cube/covar/1.2|f1>> times the error obtained by adding the spaxel variances.\end{measured}
+
+\begin{figure}[!htb]\centering\includegraphics[width=\textwidth]{fig/cube.pdf}
+\caption{Reconstruction of a point source with the practice fiber pattern. Left: reconstructed FWHM against the kernel width $\sigma_k$ for three seeing values (band: range over nine source positions). Right: recovered total flux over the nine positions, against the seeing.}\label{fig:cube}\end{figure}
+
+\subsection{Parameters in detail}
+
+%%PARAMS:cube%%
+

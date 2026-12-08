@@ -196,19 +196,27 @@ def raw_sens_points(std: Spectrum, *, catalog: str, extinction: str = "",
     sw, ls = [], []
     s_obs, s_cfnu, s_cflam = [], [], []          # per-band sampled values (Tier-0 panels)
     n_excl = 0
+    n_masked = 0
+    smask = None if getattr(std, "mask", None) is None else np.asarray(std.mask, bool)
     for cw, cfnu, cflam in samples:
         if excl and any(not (cw + band_width / 2 < a or cw - band_width / 2 > b)
                         for a, b in excl):
             n_excl += 1
             continue
         m = (wave >= cw - band_width / 2) & (wave <= cw + band_width / 2)
+        if smask is not None and m.any():
+            if (m & ~smask).sum() < 0.5 * m.sum():     # mostly masked (chip gap): no point
+                n_masked += 1
+                continue
+            m &= ~smask
         if np.any(m):
             mo = np.nanmedian(f_nu_corr[m])
             if mo > 0:
                 sw.append(cw); ls.append(np.log10(cfnu / mo))
                 s_obs.append(mo); s_cfnu.append(cfnu); s_cflam.append(cflam)
     print(f"[fluxcal] {len(sw)} sensitivity points"
-          + (f" ({n_excl} excluded by sample_exclude)" if n_excl else ""))
+          + (f" ({n_excl} excluded by sample_exclude)" if n_excl else "")
+          + (f" ({n_masked} in masked wavelengths, e.g. chip gaps)" if n_masked else ""))
     return (np.array(sw), np.array(ls), wave,
             {"airmass": airmass, "exptime": exptime, "area": area,
              "extinction": ext, "cdelt": cdelt,

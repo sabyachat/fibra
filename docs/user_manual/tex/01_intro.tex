@@ -1,0 +1,41 @@
+\part{Foundations}
+
+\section{About this manual}\label{sec:about}
+
+This manual describes what each stage of fibra 0.2.8 computes. It follows the code: every equation, default and decision rule in the text was taken from the implementation, and the section on a stage names the module that holds it. The manual is written for users who want to choose parameters with an understanding of their consequences, and for readers who need to describe a reduction in a paper.
+
+The three fibra documents divide the material as follows. The \emph{Beginner's Guide} introduces the vocabulary of fiber spectroscopy and shows every window and control of the program. The \emph{Practice Manual} is a course on a single public data set, with exercises and reference answers. This manual is the reference for the algorithms. It does not repeat how to click through the program; where a window is mentioned, the Beginner's Guide shows it.
+
+\subsection{How each stage is described}
+
+Each stage section has the same parts. \emph{Purpose and place in the chain} states what the stage receives and what it writes. \emph{Algorithm} gives the computation step by step, with the equations in the notation of Section~\ref{sec:notation}. \emph{Variance and mask} states how the error model and the bad-pixel flags change. \emph{Parameters} lists every parameter of the stage with its default and its effect. \emph{Measured on the practice set} panels report how the main parameters change the result on real data. \emph{Notes} panels record behaviour of the implementation that a user may not expect, such as assumptions that hold for a single instrument and not for another.
+
+\subsection{How the measurements were made}\label{sec:howmeasured}
+
+The practice set holds a single SMI-300 observation with the Robert Stobie Spectrograph on SALT (2026-04-25, PG0900 grating at 15.87$^\circ$): the galaxy MaNGA 12510-9102 (900\,s), the standard star G138-31 (150\,s), two quartz flats, a Xe and an Ar arc, all cropped to the right CCD (about 6580--7510\,\AA{}, 244 fibers of which 210 view the object field and 34 view blank sky). The frames are stored with lossy RICE compression; the quantisation noise is about 2\,\% of the photon noise per pixel.
+
+Every measurement starts from the products of the delivered configuration (\code{practice.yaml}) and changes a single parameter, calling the fibra function of that stage directly on the product of the previous stage. The numbers therefore isolate a single stage. They show the direction and the size of an effect on a single frame of a single instrument; other data will give other values, and the panels are best read as worked examples rather than as recommended settings. The scripts that produced them are listed in Appendix~\ref{app:scripts}.
+
+\subsection{Notation and conventions}\label{sec:notation}
+
+fibra works in a canonical frame orientation: the dispersion runs along the detector columns (the $x$ axis, index $x$) and the fibers are stacked along the rows (the $y$ axis, index $y$). Instruments whose raw frames are oriented otherwise are rotated or flipped into this layout by \p{detproc.orient} (Section~\ref{sec:detproc}).
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}lX@{}}\toprule
+symbol & meaning\\\midrule
+$D(x,y)$, $V(x,y)$, $M(x,y)$ & a 2-D frame, its variance and its mask (true = bad)\\
+$i$, $j$ & fiber indices (0-based in code, 1-based as trace ids in files)\\
+$y_i(x)$ & trace of fiber $i$: the row of its centre at column $x$\\
+$[\ell_i(x), u_i(x)]$ & aperture of fiber $i$, offsets from its centre ($\ell<0<u$)\\
+$F_i(x)$, $V_i(x)$ & extracted flux and variance of fiber $i$ (row-stacked spectra, RSS)\\
+$\lambda$ & wavelength in \AA{} (air)\\
+$N_{\rm e}$, $R$ & counts in electrons and read noise in electrons\\
+$\sigma$ & a Gaussian standard deviation; FWHM $=2.3548\,\sigma$\\
+$\Phi$ & the standard normal cumulative distribution function\\
+MAD & median absolute deviation; $1.4826\,$MAD estimates $\sigma$ for Gaussian noise\\
+\bottomrule\end{tabularx}
+\end{center}
+
+Parameters are named \p{section.key}, as in the configuration file. A parameter's default is the value of a new configuration; the practice configuration changes some of them, and Appendix~\ref{app:params} lists both.
+
+Three containers carry the data between stages. An \emph{Image2D} holds a detector frame with its variance and mask. An \emph{RSS} holds row-stacked spectra (fibers $\times$ pixels) with variance, mask, a wavelength axis once calibrated, and the fiber map. A \emph{Cube} holds the reconstructed data cube (wavelength $\times$ $y$ $\times$ $x$) with its inverse variance. Each container keeps a header and a history of the operations applied to it.

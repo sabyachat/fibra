@@ -50,6 +50,8 @@ class DetprocParams:
     bpm_path: str = ""                       # bad-pixel mask (nonzero = bad)
     apply_gain: bool = True                  # convert ADU -> electrons
     orient: str = "none"                     # reorient raw frames into the canonical layout (dispersion along columns): none | transpose | flipx | flipy | rot90 | rot180 | rot270 (combine with '+')
+    chip_gaps: str = ""                      # chip gaps to mask: blank = the instrument description | none | auto (zero-filled columns of a mosaicked frame) | 'lo-hi,lo-hi' unbinned raw-frame pixels
+    chip_gap_pad: int = -1                   # pixels added on each side of every gap (-1 = the instrument description)
 
 
 @dataclass
@@ -120,6 +122,7 @@ class ExtractParams:
     joint_slit_order: int = 2          # wings 'flat': Legendre order of f_l and log gamma along the slit at each cut
     joint_halo: bool = True            # wings 'flat': include the Paper II scattered-light halo (Moffat) in the whole-slit model
     joint_halo_q: float = 0.53         # wings 'flat': Moffat power-law index of the halo (Paper II: 0.53)
+    joint_core: str = "auto"           # wings 'flat': core of every trace -- auto (disc when it fits the flat better) | gaussian | disc (flat-topped: fibre-face disc convolved with a Gaussian)
     wing_fl: float = 0.0               # Lorentzian wing peak / core peak for profile flat+wings and joint fixed wings; 0 = the instrument description (SMI: 0.03)
     wing_gamma: float = 0.0            # Lorentzian wing half width (rows) for profile flat+wings and joint fixed wings; 0 = the instrument description (SMI-300: 13; set 11 for SMI-200)
     joint_segment: int = 16            # traces per group (Paper II comb fit)
@@ -301,6 +304,16 @@ class FlexureParams:
 
 
 @dataclass
+class TraceflexParams:
+    enable: bool = True            # measure the trace flexure of every on-sky frame (offset of the traces from the flat, from the sky lines) before extraction
+    apply: str = "ask"             # ask (prompt when run from a terminal, else auto) | auto (correct when the expected cross-talk change exceeds threshold) | yes | no (measure and report only)
+    threshold: float = 0.005       # auto: correct when the offset changes the light in a neighbour or the fiber's own flux by more than this fraction (flat model)
+    nlines: int = 10               # brightest sky lines used for the offset and the widths
+    width_tolerance: float = 0.01  # tolerated effect of a profile-width change on the flux or the cross-talk; sets the tolerable width change, beyond which fibers are flagged
+    ncuts: int = 3                 # flat cuts of the profile model when the extraction is not joint (a joint extraction shares its own model, extract.joint_ncuts)
+
+
+@dataclass
 class TelluricParams:
     source: str = "standard"      # standard | file | none
     transmission_path: str = ""   # used when source: file
@@ -308,6 +321,12 @@ class TelluricParams:
     floor: float = 0.02           # minimum transmission (avoids blow-ups)
     bands: list = field(default_factory=list)   # telluric band windows as [[lo,hi],...] (A); [] => a default optical/NIR set. Set for your wavelength range
     sky_bridge: bool = True        # bridge the transmission across skysub's detected sky-line ranges (SKYLINES header) so std sky residuals can't paint lines back into the science
+    airmass_scaling: bool = True   # scale the transmission to the science airmass: T_std ** ((X_sci / X_std) ** beta)
+    beta_o2: float = 0.55          # airmass power of the O2 bands (B, A; saturated cores grow slower than linearly)
+    beta_h2o: float = 0.60         # airmass power of the H2O bands
+    fit_water: bool = False        # fit a scale of the water exponent on the science (water vapour changes independently of airmass)
+    airmass_keyword: str = "AIRMASS"   # header keyword of the airmass (falls back to AIRMASS, SECZ)
+    file_airmass: float = 0.0      # source: file -- airmass of the transmission file (0 = no airmass scaling)
 
 
 @dataclass
@@ -389,6 +408,7 @@ class ReductionConfig:
     telluric: TelluricParams = field(default_factory=TelluricParams)
     cube: CubeParams = field(default_factory=CubeParams)
     combine: CombineParams = field(default_factory=CombineParams)
+    traceflex: TraceflexParams = field(default_factory=TraceflexParams)
     # named input bundles that share these parameters but point at different
     # files. Each maps name -> {input_dir, output_dir, flat_path, arc_raw,
     # standard}. Selecting one rewrites those input/output fields so e.g. a
@@ -401,7 +421,7 @@ class ReductionConfig:
     # space (science and the master flat share the same grid) and the science is
     # rectified afterwards. flatfield reads the 'flatnorm' + 'illum' sections.
     stages: list = field(default_factory=lambda: [
-        "detproc", "cosrem", "extract", "flatfield", "wavecal", "flexure",
+        "detproc", "cosrem", "traceflex", "extract", "flatfield", "wavecal", "flexure",
         "skysub", "stdcor", "fluxcal", "telluric", "cube", "combine"])
 
     _path: Optional[str] = field(default=None, repr=False)
@@ -409,7 +429,7 @@ class ReductionConfig:
     # -- mapping of section name -> dataclass type
     _SECTIONS = {
         "paths": Paths, "detproc": DetprocParams, "cosrem": CosremParams,
-        "extract": ExtractParams, "wavecal": WavecalParams,
+        "traceflex": TraceflexParams, "extract": ExtractParams, "wavecal": WavecalParams,
         "flexure": FlexureParams, "flatnorm": FlatnormParams, "illum": IllumParams,
         "crosstalk": CrosstalkParams,
         "skysub": SkysubParams, "stdcor": StdcorParams, "fluxcal": FluxcalParams,
@@ -455,6 +475,7 @@ class ReductionConfig:
         "paths": "file locations",
         "detproc": "detector pre-processing (overscan/bias/dark/gain/BPM); ORIGINATES variance",
         "cosrem": "cosmic-ray rejection; refines the mask (var originated upstream if detproc ran)",
+        "traceflex": "trace flexure before extraction: offset of the traces from the flat, measured on the sky lines, and the decision to correct it; profile-width check",
         "extract": "trace + extraction to an RSS; PROPAGATES variance",
         "wavecal": "wavelength solution (needs --arc and linelist); REBINS variance",
         "flexure": "sky-line flexure zero-point check (post-wavecal)",
@@ -485,6 +506,8 @@ class ReductionConfig:
         "detproc.bpm_path": "bad-pixel mask (nonzero = bad); blank = none",
         "detproc.apply_gain": "convert ADU -> electrons (recommended; variance assumes electrons)",
         "detproc.orient": "reorient raw frames into the pipeline's canonical layout (dispersion along columns/x, fibers along rows/y). Use for instruments whose detector is transposed or flipped: none | transpose | flipx | flipy | rot90 | rot180 | rot270 (combine left-to-right with '+', e.g. 'transpose+flipx'). Applied after overscan/trim/bias/dark, which stay in native detector coordinates",
+        "detproc.chip_gaps": "chip gaps of a mosaic detector, masked in the raw frame and carried through extraction, wavelength calibration (moved with each fiber's wavelength solution), flat normalisation, sky subtraction, sensitivity, telluric continuum and cube resampling: blank = the instrument description (chip_gaps) | none | auto = runs of zero-filled columns of a mosaicked frame | 'lo-hi,lo-hi' = unbinned raw-frame pixels along the instrument's chip_gap_axis (divided by the binning from CCDSUM)",
+        "detproc.chip_gap_pad": "pixels added on each side of every chip gap (the gap edges are not clean); -1 = the instrument description (chip_gap_pad)",
         "cosrem.method": "lacosmic = single-frame Laplacian | temporal = MAD across repeats",
         "cosrem.sigclip": "detection threshold (robust sigma). lower=more aggressive, raise=safer",
         "cosrem.fiber_width": "rows of the fiber-aware background median (px); ~fiber FWHM",
@@ -538,14 +561,21 @@ class ReductionConfig:
         "extract.aploss_profile": "profile for the aperture-loss correction: a pinhole exposure (FITS) or saved pinhole model (.npz), the flat fits of the contamination map (contamination_fits.npz), or 'flat' to fit the trace flat (after the extraction's background); blank = crosstalk.pinhole or its cached model, otherwise 'flat'",
         "extract.aploss_ee": "enclosed-energy fraction of the pinhole profile taken as the fiber's total light (0.98 = the central 98%)",
         "extract.aploss_wavelength": "auto = per-wavelength fractions only for fibers whose aperture varies with wavelength (one value otherwise) | always | never",
-        "extract.profile": "cross-dispersion profile of the optimal method and the legacy joint: gaussian = one Gaussian of FWHM extract.fwhm for every fiber | flat = each fiber's Gaussian core (width and centre per column) fitted on the trace flat | flat+wings = that core plus the Lorentzian wing of the instrument description (wing_fl, wing_gamma; SMI Paper II: f_l 0.03, gamma 13 rows for SMI-300), overridable with extract.wing_fl / extract.wing_gamma; never measured on a pinhole",
+        "extract.profile": "cross-dispersion profile of the optimal method and the legacy joint: gaussian = one Gaussian of FWHM extract.fwhm for every fiber | flat = each fiber's Gaussian core (width and centre per column) fitted on the trace flat | flat+wings = that core plus each fiber's Lorentzian wing fitted on the same flat with the whole-slit model of the joint method (extract.joint_wings; the wing of the instrument description, extract.wing_fl / extract.wing_gamma, only with joint_wings fixed or when the flat fit fails); never measured on a pinhole",
         "extract.joint_model": "gl = Gaussian core + Lorentzian wing per trace (SMI Paper II), cores calibrated on the trace flat, all traces of a group solved together per column | legacy = the 0.2.6 joint (Gaussian of extract.fwhm or extract.profile, +-extract.neighbours)",
         "extract.joint_wings": "auto = flat | flat = from the flat itself: a forward model of the whole slit at every cut (Paper II Eq. 1 for every trace -- core, Lorentzian wing, scattered-light halo -- and one constant), so the wings' summed pedestal is modelled across the slit, with its fall-off at the slit ends, gaps and dead fibres, instead of being absorbed by a background| fixed = the wing of the instrument description (extract.wing_fl, extract.wing_gamma) | none = Gaussian only",
         "extract.joint_slit_order": "wings flat: Legendre order of the wing peak ratio f_l and of log gamma along the slit, per cut (smoothed along the dispersion afterwards)",
         "extract.joint_halo": "wings flat: include the scattered-light halo of Paper II (a Moffat per trace, sharing the trace's amplitude) in the whole-slit model",
         "extract.joint_halo_q": "wings flat: power-law index of the halo Moffat (Paper II: 0.53)",
-        "extract.wing_fl": "Lorentzian wing of the trace profile, peak as a fraction of the core peak (SMI Paper II f_l = eta / (1 - eta)), for profile flat+wings and the joint fit's fixed wings; 0 = the instrument description (SMI: 0.03)",
-        "extract.wing_gamma": "Lorentzian wing half width at half maximum (rows), for profile flat+wings and the joint fit's fixed wings; 0 = the instrument description (SMI-300: 13; SMI-200: set 11)",
+        "extract.joint_core": "wings flat: core of every trace's profile. gaussian = exp(-y^2/2 sigma^2) as in SMI Paper II | disc = flat-topped: the chord profile of the uniformly lit fibre face (a disc of radius r_d, along the slit) convolved with a Gaussian of width sigma (per trace); a Gaussian core fitted to a flat-topped profile leaves the shoulders to the wing and drives f_l toward zero | auto = both fitted at the middle cut of the flat, disc when it lowers the residual rms by more than 20%",
+        "traceflex.enable": "measure the trace flexure of every on-sky frame before extraction: the offset of the traces from the flat traces, from the sky emission lines, with the profile model of the flat; frames without sky lines are passed on unchanged",
+        "traceflex.apply": "correct the measured offset? ask = report the offset and the cross-talk expected at that offset (from the flat model) and ask (without a terminal: as auto) | auto = correct when the expected change exceeds threshold | yes = always | no = measure and report only. The correction moves the science traces used by extract (the image is not resampled); offset, expected cross-talk and decision go into the header (TRREG*), the provenance and the QA",
+        "traceflex.threshold": "auto: correct when the measured offset changes the light found in a neighbour, or the fiber's own flux, by more than this fraction (computed from the flat model)",
+        "traceflex.nlines": "number of the brightest sky lines used to measure the trace offset and the profile widths",
+        "traceflex.width_tolerance": "profile width (defocus) is not modelled: the width per fiber is measured from the same sky-line fits against the flat, and fibers whose width change has an effect on the flux or the cross-talk above this fraction (computed from the flat model), by more than twice the width's measurement error, are flagged. Mitigation per fiber in the aperture table (extract.aperture_file): a row 'fiber, exclude' masks the fiber, or a small half-width shrinks its aperture",
+        "traceflex.ncuts": "cuts of the flat used for the profile model when the extraction is boxcar or optimal (joint_glprofile_light.npz, a Legendre order of at most 2 along the dispersion); a joint extraction shares its own model (extract.joint_ncuts cuts). Fewer cuts build the model faster; the offset needs only the profile near the sky lines",
+        "extract.wing_fl": "Lorentzian wing of the trace profile, peak as a fraction of the core peak (SMI Paper II f_l = eta / (1 - eta)), used only with extract.joint_wings fixed (and as the fallback of profile flat+wings when the flat fit fails); 0 = the instrument description (SMI: 0.03, the Paper II demonstration value)",
+        "extract.wing_gamma": "Lorentzian wing half width at half maximum (rows), used only with extract.joint_wings fixed (and as the fallback of profile flat+wings when the flat fit fails); 0 = the instrument description (SMI-300: 13; SMI-200: set 11)",
         "extract.joint_segment": "traces per group: the calibration fits each group as a comb, and the extraction solves each group with enough neighbours on either side to cover the wing reach (Paper II: 16)",
         "extract.joint_ncuts": "cross-cuts of the flat used to calibrate the gl profile (width and centre per trace, smoothed along the dispersion)",
         "extract.joint_cut_half": "columns either side of each calibration cut, median-combined",
@@ -691,6 +721,12 @@ class ReductionConfig:
         "fluxcal.sample_step": "spacing (A) of the points where the standard is sampled. 0 = only at the catalog's tabulated wavelengths, so the number of points is set by the catalog file and band_width cannot increase it. >0 = sample on a regular grid, interpolating the catalog (in log F_nu) between its points -- valid only where the star's spectrum is smooth, so exclude its absorption lines with sample_exclude. Keep band_width <= sample_step so neighbouring samples stay independent",
         "fluxcal.sample_exclude": "wavelength ranges never sampled, 'lo:hi,lo:hi'. Use it for the standard's own absorption lines (the broad Balmer lines of a DA white dwarf such as EG 21) and for telluric bands, where an interpolated catalog value or the atmosphere would put structure into the sensitivity that is not the instrument's",
         "telluric.sky_bridge": "when the transmission is derived from the standard, bridge it across the sky-line wavelength ranges skysub detected (SKYLINES header card): negative sky residuals in the standard would otherwise masquerade as narrow absorption and dividing the science by them ADDS the sky lines back. false = legacy behaviour",
+        "telluric.airmass_scaling": "scale the transmission from the standard's airmass to the science's, band by band: T_sci = T_std ** ((X_sci / X_std) ** beta); the optical depth of unsaturated bands scales linearly with airmass (beta 1), saturated line cores slower (beta ~0.5-0.6). Exponents go into the header (TELEXO2, TELEXH2O)",
+        "telluric.beta_o2": "airmass power beta of the O2 bands (gamma, B, A)",
+        "telluric.beta_h2o": "airmass power beta of the H2O bands (every band window that is not an O2 band)",
+        "telluric.fit_water": "fit a scale of the water exponent on the science itself (the value that leaves the median science spectrum smoothest across each water band), since water vapour changes in time and direction independently of airmass (TELWSCL)",
+        "telluric.airmass_keyword": "header keyword holding the airmass of the science and the standard (falls back to AIRMASS, then SECZ)",
+        "telluric.file_airmass": "source file: airmass at which the transmission file applies (0 = the transmission is used unscaled)",
         "telluric.source": "standard = derive from the standard star | file = read transmission_path | none = OFF",
         "telluric.transmission_path": "transmission table (wavelength, T) when source: file",
         "telluric.fit_order": "standard-continuum fit order when source: standard",

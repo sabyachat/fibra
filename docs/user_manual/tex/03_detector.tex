@@ -1,0 +1,63 @@
+\part{The reduction stages}
+
+\section{Detector processing (\code{detproc})}\label{sec:detproc}
+
+\emph{Module} \code{fibra.core.detproc}. \emph{Input} a raw frame. \emph{Output} the frame in electrons with a variance and a mask (\code{\_proc}).
+
+\subsection{Algorithm}
+
+The operations act in the native orientation of the detector, so all regions are given in raw-frame pixels; the frame is reoriented at the end.
+\begin{enumerate}
+\item \emph{Overscan.} When \p{detproc.overscan\_region} $=[y_0,y_1,x_0,x_1]$ is set, the region is collapsed to a single level per row (\p{detproc.overscan\_axis} $=1$) or per column ($=0$) by the median, and that level is subtracted from the whole row or column.
+\item \emph{Trim.} \p{detproc.trim\_region} cuts the frame to the given rows and columns.
+\item \emph{Bias and dark.} A master bias is subtracted. A master dark is subtracted after scaling by $t_{\rm frame}/t_{\rm dark}$ when \p{detproc.dark\_exptime} is set ($t_{\rm frame}$ from \code{EXPTIME}), and unscaled otherwise.
+\item \emph{Gain.} With \p{detproc.apply\_gain} the frame is multiplied by the gain $g$ (e$^-$/ADU) of the instrument description.
+\item \emph{Variance and mask.} The variance is created as
+\begin{equation}V(x,y)=\frac{\max\bigl(D(x,y),0\bigr)}{g_{\rm f}}+R_{\rm f}^2,\label{eq:var0}\end{equation}
+in the frame's units: in electrons ($g_{\rm f}=1$, $R_{\rm f}=R$, the read noise in electrons) when the gain is applied, and in ADU ($g_{\rm f}=g$, $R_{\rm f}=R/g$) when it is not. The mask is the supplied bad-pixel map plus every non-finite pixel; those pixels are set to 0 with infinite variance.
+\item \emph{Chip gaps.} The columns between the chips of a mosaic detector (\p{detproc.chip\_gaps}: the instrument description, explicit ranges in unbinned raw-frame pixels divided by the binning from \code{CCDSUM}, or \code{auto}, runs of zero-filled columns), widened by \p{detproc.chip\_gap\_pad} on each side, are set in the mask with infinite variance and recorded in \code{CHIPGAPS}. The mask then travels with the data through every later stage: extraction flags the fiber pixels it touches, the wavelength calibration moves it with each fiber's solution, and the flat normalisation, sky subtraction, sensitivity points, telluric continuum and cube resampling leave masked pixels out.
+\item \emph{Orientation.} \p{detproc.orient} applies any of \code{transpose}, \code{flipx}, \code{flipy}, \code{rot90}, \code{rot180}, \code{rot270}, left to right, to the data, the variance and the mask alike.
+\end{enumerate}
+The header records the unit (\code{BUNIT}), the variance model (\code{FIBRVAR}, \code{FIBRVMOD}) and any reorientation (\code{FIBRORNT}).
+
+\subsection{Parameters in detail}
+
+%%PARAMS:detproc%%
+
+\paragraph{Units of later noise models.} The stages that build a variance model of their own (cosmic-ray cleaning, optimal and joint extraction) read the frame's unit from \code{BUNIT}: for a frame in electrons they use $g_{\rm f}=1$, for a frame in ADU the instrument gain, always with the read noise in electrons, so their model is $V=(\max(M,0)\,g_{\rm f}+R^2)/g_{\rm f}^2$ for model counts $M$, the same as Eq.~\ref{eq:var0}. (Before fibra 0.2.4 those stages used the instrument gain even for frames in electrons, and \code{detproc} without the gain wrote $D+(R/g)^2$; both coincide with the current model for $g=1$, as for SMI.)
+
+\section{Cosmic rays (\code{cosrem})}\label{sec:cosrem}
+
+\emph{Module} \code{fibra.core.cosrem}. \emph{Input} the \code{\_proc} frame. \emph{Output} the frame with cosmic rays replaced and flagged (\code{\_cr}).
+
+\subsection{Algorithm: single frame}
+
+The single-frame method is an IFU-adapted Laplacian edge detector, after van Dokkum (2001) and Husemann et al.\ (2012). With $w$ = \p{cosrem.fiber\_width}:
+\begin{enumerate}
+\item \emph{Background model.} $B=\mathrm{median}_{w\times15}(D)$, a running median over $w$ rows and 15 columns. Along the dispersion the window follows the smooth fiber spectra; a cosmic ray of a few pixels does not enter the median.
+\item \emph{Noise map.} $N=\sqrt{(\max(B,10^{-5})\,g_{\rm f}+R^2)/g_{\rm f}^2}$, the CCD noise of the model in the frame's units.
+\item \emph{Laplacian.} $L=\max\bigl(\nabla^2_{3\times3}(D-B),0\bigr)$ with the kernel $\bigl(\begin{smallmatrix}0&-1&0\\-1&4&-1\\0&-1&0\end{smallmatrix}\bigr)$. Only the positive part is kept, because a cosmic ray adds charge.
+\item \emph{Fine structure} (van Dokkum 2001). With $M_3$ and $M_7$ running medians over $3\times3$ and $7\times7$ pixels,
+\begin{equation}F=\max\bigl(M_3(D-B)-M_7\bigl(M_3(D-B)\bigr),\;0.01\,N\bigr).\label{eq:crfine}\end{equation}
+A cosmic ray of a single or two pixels is removed by $M_3$ and leaves $F$ near its floor; a feature resolved over several pixels survives $M_3$ and gives a large $F$.
+\item \emph{Detection.} A pixel is flagged when
+\begin{equation}\frac{L}{\sqrt{20}\,N}>\text{\p{sigclip}}\quad\text{and}\quad\frac{L}{F}>\text{\p{contrast}}.\label{eq:cr}\end{equation}
+The factor $\sqrt{20}$ is the noise gain of the Laplacian kernel ($4^2+4\cdot1^2$).
+\item \emph{Growth.} The flags are dilated \p{cosrem.grow} times with the 4-connected structuring element, so each isolated flag grows into a diamond of radius \p{grow} ($2g^2+2g+1$ pixels for $g=$ \p{grow}).
+\item \emph{Repair.} Flagged pixels are replaced by $B$, added to the incoming mask, and their variance is multiplied by $10^3$. The variance of the whole frame is recomputed from the cleaned frame, $V=(\max(D,0)\,g_{\rm f}+R^2)/g_{\rm f}^2$.
+\end{enumerate}
+Extraction sums the repaired values and flags the fiber pixel; the inflated variance de-weights it in every later stage that weights by inverse variance.
+
+\subsection{Algorithm: exposure stack}
+
+With \p{cosrem.method} = \code{temporal} and at least three aligned exposures, each pixel is compared with the median $\tilde D$ of the stack. With $\sigma=1.4826\,\mathrm{median}|D_k-\tilde D|$, pixels with $D_k>\tilde D+\text{\p{sigma\_high}}\,\sigma$ are replaced by $\tilde D$ and flagged. The variance becomes $\sigma^2$ where $\sigma>0$, and the Poisson model otherwise. Only positive outliers are rejected.
+
+\begin{measured}On the galaxy frame (<<cosrem/delivered/npix|d>> pixels) with \p{fiber\_width} <<cosrem/delivered/fiber_width|s>> and before growth, the detection flags <<cosrem/grid/3_3|d>> pixels at \p{sigclip}~3, <<cosrem/grid/5_3|d>> at 5, <<cosrem/grid/8_3|d>> at 8 and <<cosrem/grid/10_3|d>> at 10. In a 1000-row strip of the same frame at \p{sigclip}~5, the contrast removes compact features from the detections: <<extract2/contrast_fw12/1|d>> pixels at \p{contrast}~1, <<extract2/contrast_fw12/3|d>> at 3 and <<extract2/contrast_fw12/8|d>> at 8 with \p{fiber\_width}~12 (<<extract2/contrast_fw3/1|d>>, <<extract2/contrast_fw3/3|d>> and <<extract2/contrast_fw3/8|d>> with 3). In fibra 0.2.3 the fine structure was a median of $L$ over a $w\times w$ box, which at $w=12$ stayed at its floor, so the contrast had no effect at the practice setting. Growth multiplies the masked area: <<cosrem/grow/0|d>> pixels at \p{grow}~0, <<cosrem/grow/2|d>> at 2 and <<cosrem/grow/5|d>> at the delivered 5, <<derived/cr_grow5_pct|f2>>\,\% of the frame. On the Xe arc frame, which has only sharp lines and no galaxy, the detection flags <<cosrem/arc/3_3|d>> pixels at \p{sigclip}~3, <<cosrem/arc/5_3|d>> at 5 and <<cosrem/arc/10_3|d>> at 10; the steep rise below 5 indicates that the test starts to respond to the arc lines themselves, which is the reason fibra does not pass arcs through this stage.\end{measured}
+
+\begin{figure}[!htb]\centering\includegraphics[width=\textwidth]{fig/cosrem.pdf}
+\caption{Cosmic-ray detection on the practice frames. Left: flagged pixels before growth against \p{sigclip}, galaxy and Xe arc, \p{fiber\_width} 12. Middle: flagged pixels against \p{contrast} in a 1000-row strip of the galaxy frame, for \p{fiber\_width} 3 and 12. Right: masked pixels against \p{grow} at the delivered threshold.}\label{fig:cosrem}\end{figure}
+
+\subsection{Parameters in detail}
+
+%%PARAMS:cosrem%%
+

@@ -13,13 +13,23 @@ nt_law: radial
 nt_scale: 76.0
 nt_sky_offset: 70.0
 
-# Cross-dispersion profile: Lorentzian wing of every trace (SMI Paper II, Eq. 1,
-# measured for SMI-300): P(y) = exp(-y^2/2 sigma^2) + wing_fl / (1 + (y/wing_gamma)^2).
-# Used by extract.profile: flat+wings (optimal, legacy joint) and by the fixed
-# wings of the joint G+L fit; the cores always come from the flat. For SMI-200
-# Paper II gives gamma = 11 rows: set extract.wing_gamma: 11 in the SMI-200 config.
+# Cross-dispersion profile: a Lorentzian wing of every trace in the SMI Paper II
+# form, P(y) = core(y) + wing_fl / (1 + (y/wing_gamma)^2). Paper II measured it for
+# SMI-300 as a demonstration; fibra fits the wing on the flat itself (whole-slit
+# model, extract.joint_wings: flat). These values are used only by
+# extract.joint_wings: fixed, and by profile flat+wings when no flat can be fitted.
+# For SMI-200 Paper II gives gamma = 11 rows (extract.wing_gamma: 11).
 wing_fl: 0.03             # Lorentzian peak / core peak (eta / (1 - eta))
 wing_gamma: 13.0          # Lorentzian half width at half maximum (rows)
+
+# Chip gaps of the RSS detector mosaic (three CCDs side by side along the
+# dispersion). 'auto' masks the zero-filled gap columns of a mosaicked frame;
+# a list [[lo, hi], ...] in unbinned raw-frame columns (divided by the CCDSUM
+# binning) fixes them instead. chip_gap_pad widens every gap on each side.
+chip_gaps: auto
+chip_gap_axis: 1          # gaps run across raw-frame columns
+chip_gap_pad: 2
+binning_keyword: CCDSUM
 
 # Sky fibers come from the fiber map (an is_sky/Type column), not a hard-coded list.
 # The old fixed list did not match the real sky fibers, so leave it empty.

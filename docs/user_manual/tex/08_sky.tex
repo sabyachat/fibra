@@ -1,0 +1,89 @@
+\section{Flexure (\code{flexure})}\label{sec:flexure}
+
+\emph{Module} \code{fibra.core.flexure}. \emph{Input and output} wavelength-calibrated spectra (\code{\_wcal} $\to$ \code{\_flex}).
+
+The arc and the science are taken at different times, and a mechanical flexure of the spectrograph between them shifts the science spectrum on the detector. The stage measures the shift on night-sky lines of known wavelength and removes it as a zero-point correction.
+\begin{enumerate}
+\item The sky spectrum is the median over the sky fibers (with \p{use\_sky\_only} and a fiber map that flags them) or over all fibers.
+\item For each line of \p{sky\_lines} inside the spectrum (a default list of nine bright optical lines when empty), the brightest pixel within $\pm$\p{search}\,\AA{} of the catalogue wavelength is found after subtracting the window median, and the line position is the flux-weighted centroid of the five pixels around it.
+\item Lines whose offset exceeds \p{max\_shift} are dropped; the shift is the median of the remaining offsets.
+\item The wavelength axis is moved by the shift (\code{CRVAL1} included). The flux and the variance are not resampled.
+\end{enumerate}
+The header records the shift (\code{FLEXSHFT}) and the number of lines used (\code{FLEXNLIN}). A shift that varies with wavelength is not modelled; the spread of the per-line offsets shows how large it is.
+
+
+\begin{measured}With the six practice lines the shift is <<flex/search/4/shift|f3>>\,\AA{} (\p{search} 4), <<flex/search/2/shift|f3>> (2), <<flex/search/1/shift|f3>> (1) and <<flex/search/8/shift|f3>> (8). The per-line offsets range from <<derived/flex_min|f2>> to <<derived/flex_max|f2>>\,\AA{}; their spread, <<derived/flex_spread|f2>>\,\AA, is about half of the resampled pixel (<<wave/resample/flux-conserving/dw|f3>>\,\AA). With the default list only <<flex/lines/default list/n|d>> lines fall in the range, giving <<flex/lines/default list/shift|f3>>\,\AA{}.\end{measured}
+
+\subsection{Parameters in detail}
+%%PARAMS:flexure%%
+
+\section{Sky subtraction (\code{skysub})}\label{sec:skysub}
+
+\emph{Module} \code{fibra.core.skysub}. \emph{Input and output} wavelength-calibrated spectra (\code{\_flex} $\to$ \code{\_ss}).
+
+Each fiber records the night sky together with the object. Sky fibers record the sky alone. The stage builds a sky model from the sky fibers and removes it from every fiber, in groups of fibers (\emph{zones}) chosen so that each group sees a similar sky. The model has two parts treated differently: the sky continuum, which is smooth in wavelength, and the sky lines, whose strength in a fiber depends on the fiber's spectral resolution and on the field position.
+
+\subsection{Zoning}
+
+Off-axis, a non-telecentric focal plane makes the light cone tilt by an amount that grows with the distance from the field centre, in opposite directions on the two sides of the field. The fiber's spectral resolution and throughput change with that tilt. The instrument description supplies a per-fiber coordinate for it; for SMI it is radial (\code{nt\_law: radial}):
+\begin{enumerate}
+\item For an object fiber, the coordinate is the distance $r$ from the centre of the object array, scaled by the instrument factor (\p{nt\_per\_arcsec} overrides it), with the sign of the fiber's $x$ position.
+\item The sky fibers sit in bundles far out at the field edge. The bundles are found by clustering (\p{n\_sky\_groups} groups, or friends-of-friends when 0), and within each bundle the fibers are mapped, by rank of radius, onto the distribution of the object fibers' $|{\rm NT}|$, keeping the bundle's side. Each zone thus receives sky fibers from every bundle on its side.
+\item The zones are equal-population quantiles of the object fibers' $|{\rm NT}|$. Their number is
+\begin{equation}k=\min\Bigl(\text{\p{num\_zones}},\Bigl\lfloor\frac{n_{\rm sky}}{\text{\p{min\_sky\_per\_zone}}}\Bigr\rfloor\Bigr),\label{eq:zones}\end{equation}
+with $n_{\rm sky}$ the number of sky fibers. With \p{split\_nt\_sign}, the zones are divided between the two sides (for example 8 as 4+4), with a fixed boundary at ${\rm NT}=0$.
+\end{enumerate}
+\p{zoning} = \code{none} (or \p{num\_zones} 1) gives a single global sky; \code{database} takes integer zone ids verbatim from the fiber map's \code{zone\_coord} column; \code{auto} uses the instrument coordinate when it has such a coordinate and a single global sky otherwise; \code{instrument} requires it. Zones that come out empty are removed and the rest renumbered.
+
+\paragraph{Other zone quantities.} With \p{zoning} \code{auto}, \p{zone\_by} chooses the quantity the zones are drawn on: \code{nt} (the instrument coordinate above, the default), \code{radius} (the distance from \p{zone\_center}), \code{throughput} (\p{zone\_column}, else the extracted flat), \code{flux} (each fiber's median flux in \p{zone\_flux\_window}, so the zones follow the frame's own light), \code{slit} (position along the slit) or \code{column} (any numeric fiber-map column). The boundaries are \p{zone\_edges} when given, otherwise equal-population quantiles of the object fibers. \p{zone\_sky\_assign} decides how the sky fibers join the zones: by their own value (\code{own}) or ranked and spread over the zones (\code{spread}), so every zone has sky fibers even when the quantity means little for sky fibers parked away from the object field.
+
+\subsection{The model in a single zone}
+
+Let $F_i(x)$ be the spectrum of fiber $i$ on the common grid, and $\mathcal S$ the sky fibers of the zone (or all its fibers with \p{skyline\_use\_all}, or when the zone has no sky fiber).
+\begin{enumerate}
+\item \emph{Continuum of each fiber.} $C_i(x)$ is a fit of order \p{continuum\_order} (Chebyshev, Legendre or cubic spline, \p{continuum\_type}) with \p{continuum\_iters} rounds of rejection at \p{continuum\_sigma} times the residual standard deviation, weighted by $1/\sqrt{V_i}$ with \p{ivar\_weight}, over all columns outside the ranges of \p{mask}.
+\item \emph{Line columns.} With $r_i=F_i-C_i$, the median over $\mathcal S$ is $\bar r(x)$, and its noise $s(x)=1.4826\,{\rm MAD}_{\mathcal S}(r)/\sqrt{|\mathcal S|}$, floored at 0.7 times its median over the columns. A column holds a sky line where $\bar r>\text{\p{line\_threshold}}\,s$; the set is grown by \p{line\_grow} columns on each side.
+\item \emph{Spatial line model.} At each line column (every unmasked column when \p{subtract\_model} is off), a Chebyshev polynomial of order \p{skyline\_order} in the fiber's row, scaled to $[-1,1]$ over the rows of the zone, is fitted to $r_i(x)$ for $i\in\mathcal S$, weighted by $1/\sqrt{V_i}$. When the fit has at least $\max(8,2(k+2))$ fibers, it is repeated \p{line\_clip\_iter} times rejecting residuals above $+$\p{line\_high\_sigma} or below $-$\p{line\_low\_sigma} times their standard deviation; the asymmetric limits reject object emission, which is positive. The polynomial evaluated at each fiber's row is the line model $L_i(x)$; elsewhere $L_i=0$. The order is reduced to $|\mathcal S|-1$ when fewer fibers are available.
+\item \emph{Master sky continuum.} $M(x)$ is the mean of the continuum fits $C_s$ of the zone's sky fibers, weighted by inverse variance with \p{ivar\_weight}, with \p{master\_iterations} rounds of rejection at \p{master\_sigma}. A zone with fewer than \p{min\_sky\_per\_zone} sky fibers uses all sky fibers of the frame.
+\item \emph{Result.}
+\begin{equation}F_i^{\rm ss}(x)=F_i(x)-L_i(x)-M(x),\label{eq:skysub}\end{equation}
+or $F_i-L_i$ when \p{subtract\_sky\_continuum} is off, which keeps the sky continuum in the product.
+\end{enumerate}
+Two choices change these steps. The fibers that form the master (\p{master\_source}: the zone's sky fibers, the zone's fibers, or all sky or all fibers of the frame) and how they are combined at each pixel (\p{sky\_combine}: mean, inverse-variance weighted mean, median, iterative clipping with \p{sky\_clip\_center}, \p{sky\_clip\_scale} and \p{sky\_clip\_combine}, or \code{minmax} with \p{sky\_nlow} and \p{sky\_nhigh}); and the line model (\p{skyline\_model}): \code{fit}, the spatial polynomial of step 3, or \code{average}, a single sky-line spectrum per zone, the \p{sky\_combine} average of the fitting fibers, which avoids extrapolating a polynomial from a few slit rows to the object fibers. Each choice has a per-zone override (\code{\_by\_zone}), written by the sky-subtraction window.
+
+The master continuum is subtracted from every fiber without a scale factor, so it assumes that the fibers are on a common throughput scale after the flat field. The variance is not changed: the noise of $L_i$ and $M$ is not added.
+
+\paragraph{Audit and products.} For every zone the stage prints the rms of the sky fibers' residuals in units of their propagated error, separately at continuum and at line columns: values near 1 indicate photon-limited residuals, a large value at the line columns alone points to a resolution or wavelength mismatch, and a large value at the continuum to the sky continuum or the variance. The detected line ranges are written to the header card \code{SKYLINES}, which the telluric stage reads (Section~\ref{sec:tell}).
+
+\subsection{Subtracting a separate sky exposure}\label{sec:skyframe}
+
+An IFU without sky fibers (NIRWALS, for example) observes the sky in a separate exposure. With \p{skysub.method} = \code{sky\_frame} (fibra 0.2.4), the stage subtracts that exposure fiber by fiber instead of building zones. The sky frame \p{skysub.sky\_frame} must be an RSS of the same fibers in the same order, reduced like the science up to flexure; it is interpolated linearly to the science grid when the grids differ.
+\begin{enumerate}
+\item \emph{Continuum and lines.} Each fiber of the science, $F_i$, and of the sky frame, $S_i$, is split into a continuum fit ($C^F_i$, $C^S_i$, with the \p{continuum\_*} settings and \p{mask} of the zoned method) and a line part, $\ell^F_i=F_i-C^F_i$, $\ell^S_i=S_i-C^S_i$.
+\item \emph{Line columns.} As in the zoned method, but on the sky frame: the median line part over all fibers, $\bar\ell^S(x)$, is compared with its noise $s(x)$ (floored at 0.7 times its median), and columns with $\bar\ell^S>\text{\p{line\_threshold}}\,s$ are sky lines. At least $\max(3,\text{\p{sky\_scale\_order}}+2)$ such columns are needed; otherwise the stage is skipped and the reason is reported.
+\item \emph{Scale.} At each line column $x_c$ the scale is the median over fibers of the line ratio, $\kappa(x_c)=\mathrm{median}_i\,\ell^F_i(x_c)/\ell^S_i(x_c)$. A Chebyshev polynomial $k(\lambda)$ of order \p{sky\_scale\_order} is fitted to $\kappa$, weighted by $\sqrt{\bar\ell^S}$, with up to six rounds of rejection at 3 times the robust scatter (fixed in the stage); beyond the outermost line columns $k$ is held at its end values.
+\item \emph{Result.}
+\begin{equation}F_i^{\rm ss}=F_i-k(\lambda)\,S_i,\qquad V_i^{\rm ss}=V_i+k(\lambda)^2\,V^S_i,\label{eq:skyframe}\end{equation}
+or $F_i-k\,\ell^S_i$ when \p{subtract\_sky\_continuum} is off.
+\end{enumerate}
+Unlike the zoned model, this method adds the noise of the subtracted sky to the variance, because the sky exposure is as noisy as the science. The header records the method (\code{SKYMETH}), the median scale (\code{SKYSCMED}), the order used (\code{SKYSCORD}) and the line ranges (\code{SKYLINES}). A sky exposure taken at a different airmass or time changes the line-to-continuum ratio of the sky; $k(\lambda)$ is measured on the lines and applied to the whole sky spectrum, so a continuum that changed differently from the lines leaves a residual. The practice set has no separate sky exposure, so this method is not measured here; it is checked on synthetic frames in \code{tests/test\_features\_024.py}.
+
+
+\begin{measured}The practice frame has <<derived/n_skyL|d>> sky fibers at $x<0$ and <<derived/n_skyR|d>> at $x>0$. Figures of merit are given in units of the propagated error. For the object fibers, two are used: the rms at the sky-line columns about each fiber's own running median (insensitive to galaxy light and to continuum offsets), and the median continuum level of the 30\,\% of object fibers farthest from the galaxy's H$\alpha$ peak, split by side. With a single zone, the line residual is <<skyruns/1_0/obj_line|f2>>, <<skyruns/1_1/obj_line|f2>> and <<skyruns/1_2/obj_line|f2>> for \p{skyline\_order} 0, 1 and 2, and the far-fiber continuum is <<skyruns/1_1/off_left|f2>> ($x<0$) and <<skyruns/1_1/off_right|f2>> ($x>0$). With eight zones (the practice setting) the line residual is <<skyruns/8_0/obj_line|f2>>, <<skyruns/8_1/obj_line|f2>> and <<skyruns/8_2/obj_line|f2>> for orders 0, 1 and 2, and the continuum is <<skyruns/8_1/off_left|f2>> and <<skyruns/8_1/off_right|f2>>. Raising \p{line\_threshold} from 1.5 to 10 (a single zone) reduces the line columns from <<sky/threshold/1.5/line_cols|d>> to <<sky/threshold/10.0/line_cols|d>> with the line residual between <<sky/threshold/2.5/obj_line|f2>> and <<sky/threshold/10.0/obj_line|f2>>, and the continuum order from 1 to 7 moves it by less than 0.03. The two effects of the zoning, the opposite continuum offsets on the two sides and the growth of the line residual with the order, have separate causes, traced in the next subsection. The absolute values of these ratios are affected by the correlation between neighbouring pixels in the input frames (Section~\ref{sec:extract}) and are best compared with each other.\end{measured}
+
+\subsection{Parameters in detail}
+
+%%PARAMS:skysub%%
+
+\subsection{A worked diagnosis on the practice frame}\label{sec:skygray}
+
+\paragraph{Sky-fiber throughput.} Before the flat field, the sky continuum seen by the two sky bundles is equal: the ratio of the left to the right bundle is <<derived/raw_cont_ratio_LR|f3>>. The master flat, however, gives the left bundle a throughput <<derived/mflat_ratio_LR|f2>> times that of the right (median levels <<derived/mflat_skyL|f3>> and <<derived/mflat_skyR|f3>>, against <<derived/mflat_objL|f3>> and <<derived/mflat_objR|f3>> for the object fibers on the two sides). The illumination factors of the fiber map, <<derived/illum_skyL|f2>> and <<derived/illum_skyR|f2>> for the two sky bundles, remove only part of that difference. After the flat field the left bundle therefore reads the sky continuum at <<derived/cont_ratio_LR|f3>> and the sky-line flux at <<derived/line_ratio_LR|f3>> of the right bundle, while the object fibers on the two sides agree to <<derived/obj_line_ratio_LR|f3>> in sky-line flux. On this night the lamp illuminated the left sky bundle more strongly, relative to the sky, than the stored factors describe. A zone whose master continuum comes from a single bundle then under-subtracts the sky on a single side and over-subtracts it on the other, which is the pattern of the eight-zone offsets; a single global zone pools both bundles and the errors largely cancel.
+
+To test this, every fiber was divided by its sky-line gray factor, measured by \p{fibra.core.illum.gray_from_skylines} on the science frame itself (median 1 over the fibers: <<skytest/gray/skyL|f3>> and <<skytest/gray/skyR|f3>> for the sky bundles, <<skytest/gray/objL|f3>> and <<skytest/gray/objR|f3>> for the object fibers), and the sky subtraction was repeated. With eight zones and order 1, the far-fiber continuum becomes <<skytest/gray_8_1/left|f2>> and <<skytest/gray_8_1/right|f2>> (from <<skytest/del_8_1/left|f2>> and <<skytest/del_8_1/right|f2>>).
+
+\paragraph{The line model across a zone.} With eight zones each zone holds four or five sky fibers, and these often occupy a few adjacent rows: in a single zone the sky fibers are in rows <<skytest/zones8/4/sky_rows/0|d>>--<<skytest/zones8/4/sky_rows/3|d>> while its object fibers span rows <<skytest/zones8/4/obj_rows/0|d>>--<<skytest/zones8/4/obj_rows/1|d>>. A polynomial of order 1 or 2 fitted over those rows is extrapolated across the zone, which is why the line residual grows with the order. Fitting the line model on all fibers of the zone (\p{skyline\_use\_all}), with the asymmetric clipping that rejects object emission, gives a line residual of <<skytest/alldel_8_1/objline|f2>> at order 1 and <<skytest/alldel_8_2/objline|f2>> at order 2 with eight zones, against <<skytest/del_8_1/objline|f2>> and <<skytest/del_8_2/objline|f2>> with the sky fibers alone.
+
+\paragraph{Reading.} On this frame the sky continuum depends on the relative throughput of the sky fibers after the flat field, and the line model on where the sky fibers of a zone sit along the slit. A check of the sky-line flux of the sky bundles against the object fibers after flat-fielding shows the first; the zone list printed with the audit shows the second. The two corrections tested here (sky-line gray factors and \p{skyline\_use\_all}) are examples; whether they suit another frame depends on its sky fibers.
+
+\begin{figure}[!htb]\centering\includegraphics[width=\textwidth]{fig/sky.pdf}
+\caption{Sky subtraction of the practice galaxy frame. Left: line residual of the object fibers against \p{skyline\_order}, for a single zone and eight zones, with the line model fitted on sky fibers or on all fibers. Right: continuum level of the far object fibers on the two sides of the field, as delivered and after dividing by sky-line gray factors.}\label{fig:sky}\end{figure}

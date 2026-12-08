@@ -85,7 +85,9 @@ def stage_metrics(stage: str, product) -> Dict[str, float]:
     # stage-specific header cards (provenance-friendly)
     for card, key in (("FLEXSHFT", "flexure_shift"), ("FLEXNLIN", "flexure_nlines"),
                       ("COVARMED", "covar_median"), ("WAVRMS", "wavecal_rms"),
-                      ("DARAIRM", "airmass")):
+                      ("DARAIRM", "airmass"), ("TRREGOFF", "trace_offset"),
+                      ("TRREGXT", "trace_xtalk_change"), ("TRREGAPP", "trace_registered"),
+                      ("TRWIDMED", "width_ratio_median"), ("TRWIDNFL", "width_flagged")):
         if card in hdr:
             try:
                 m[key] = float(hdr[card])

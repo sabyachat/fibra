@@ -12,7 +12,7 @@ from fpdf import FPDF
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIG = os.path.join(HERE, "figures")
-OUT = os.path.join(os.path.dirname(HERE), "FIBRA_Beginners_Guide.pdf")
+OUT = os.path.join(HERE, "manuals", "FIBRA_Beginners_Guide.pdf")
 F = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 FB = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 FM = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
@@ -196,20 +196,24 @@ def build(toc=None):
         ("02  Cosmic rays (cosrem)", "III.5 Cosmic Ray Removal."),
         ("03  Finding the fiber traces (extract)",
          "III.1 Spectral Extraction (the trace part)."),
-        ("04  Apertures and contamination (extract)",
+        ("04  Trace flexure (traceflex)",
+         "III.1 Spectral Extraction (traces offset on the science); Part V traceflex."),
+        ("05  The profile of a trace (extract, joint)",
+         "III.1 Spectral Extraction (extraction methods); the in-app Help for extract."),
+        ("06  Apertures and contamination (extract)",
          "III.1 Spectral Extraction (apertures, contamination); "
          "the in-app Help for the contamination window."),
-        ("05  Flat field (flatnorm)", "III.4 Flat-Field Normalization."),
-        ("06  Wavelength calibration (wavecal)",
+        ("07  Flat field (flatnorm)", "III.4 Flat-Field Normalization."),
+        ("08  Wavelength calibration (wavecal)",
          "III.2 Wavelength Calibration (Identify → Reidentify → Dispcor)."),
-        ("07  Flexure (flexure)",
+        ("09  Wavelength flexure (flexure)",
          "III.2 (the paragraph on shifts between exposures); 1.3."),
-        ("08  Sky subtraction (skysub)", "III.3 Sky Subtraction (Steps 1–4)."),
-        ("09  Standard star and flux calibration (fluxcal)",
+        ("10  Sky subtraction (skysub)", "III.3 Sky Subtraction (Steps 1–4)."),
+        ("11  Standard star and flux calibration (fluxcal)",
          "III.6 Standard-Star Correction & Flux Calibration."),
-        ("10  Telluric correction (telluric)",
+        ("12  Telluric correction (telluric)",
          "III.6 (telluric bands in the sensitivity fit); glossary 0.6."),
-        ("11  The data cube (cube)",
+        ("13  The data cube (cube)",
          "III.7 Cube Construction; V.18 The cube's memory design and its WCS."),
         ("Parameter reference",
          "Appendix A — Every parameter (both are generated from fibra's code)."),
@@ -353,7 +357,7 @@ def build(toc=None):
         "true sky position — the DATA CUBE.")
     d.h2("1.2  The pipeline at a glance")
     d.img("flow.png", 178)
-    d.p("Left to right, each stage consumes the previous product and "
+    d.p("In reading order, each stage consumes the previous product and "
         "writes its own, suffixed file. Nothing is overwritten; you can "
         "open any intermediate in the Display tab, and a re-run with "
         "'reuse cached' continues from whatever already exists. Two side "
@@ -372,7 +376,9 @@ def build(toc=None):
     d.kv("FLAT (a lamp through every fiber)",
          "three jobs at once: it is where TRACES are found (bright, "
          "featureless fibers), where the fiber-to-fiber THROUGHPUT is "
-         "measured, and where pixel-to-pixel response is normalised. A "
+         "measured, and where pixel-to-pixel response is normalised (the "
+         "science's traces can sit slightly off the flat's; the traceflex "
+         "stage measures that on the sky lines). A "
          "saturated flat poisons all three — keep peak counts at ~half "
          "of full well.")
     d.kv("ARC (an emission-line lamp)",
@@ -601,8 +607,10 @@ def build(toc=None):
         "Apertures drift off stripes toward one edge → the trace "
         "polynomial is too stiff: halve 'trace step' (40 → 20) and/or "
         "raise 'trace order' 3 → 4, press Update (re-trace). Apertures "
-        "fine on the flat but uniformly offset on the science → flexure: "
-        "set 'y shift' to the visible offset (usually 0.5–2 px). Fewer "
+        "fine on the flat but uniformly offset on the science → trace flexure: "
+        "the traceflex stage measures that offset on the sky lines and "
+        "corrects it (traceflex.apply: ask / auto); 'y shift' remains for "
+        "frames without sky lines. Fewer "
         "fibers found than the map says → raise 'sum cols' 10 → 30.")
     d.knob([
         ("trace step (px)", "20–40",
@@ -615,8 +623,9 @@ def build(toc=None):
          "Polynomial order along dispersion. +1 only for visible residual "
          "curvature; >5 fits noise."),
         ("y shift (px)", "0",
-         "Rigid shift of ALL apertures — the flat-to-science flexure "
-         "knob. Set to the offset you can see; re-trace."),
+         "Rigid shift of ALL apertures. The traceflex stage measures and "
+         "applies the flat-to-science offset itself; use this only for "
+         "frames without sky lines, set to the offset you can see."),
         ("lower / upper (px)", "2.5–3.5",
          "Aperture half-widths. Widen +1 px if flux keeps rising when you "
          "widen (wings clipped); narrow if the cross-section shows the "
@@ -1118,8 +1127,11 @@ def build(toc=None):
                    ["sigma too low eats emission-line cores",
                     "temporal mode with moving target flags the object"]),
         "extract": ("_cr + flat", "_rss.fits (fibers × λpix)",
-                    ["lost fibers = threshold/nsum", "flexure offset = y shift",
+                    ["lost fibers = threshold/nsum", "traces offset on the science = traceflex",
                      "cross-talk = apertures too wide"]),
+        "traceflex": ("_cr + flat + profile model", "_tflex.fits (decision in header) + _tracereg.csv",
+                      ["no sky lines (short exposure) → offset not measured",
+                       "widths flagged = defocus; exclude the fiber or shrink its aperture"]),
         "wavecal": ("arc RSS + line list", "solution + _wcal.fits",
                     ["low confidence = cdelt/list mismatch",
                      "edge fibers lost in reidentify = window/max_shift"]),
@@ -1148,7 +1160,7 @@ def build(toc=None):
         "qa": ("every product", "qa_report.json",
                ["an outlier is a flag to LOOK, not proof of failure"]),
     }
-    order = ["detproc", "cosrem", "extract", "wavecal", "flatnorm", "flexure",
+    order = ["detproc", "cosrem", "traceflex", "extract", "wavecal", "flatnorm", "flexure",
              "skysub", "stdcor", "fluxcal", "telluric", "cube", "combine",
              "illum", "qa"]
     for k in order:

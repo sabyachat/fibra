@@ -10,7 +10,11 @@ The profile follows SMI Paper II (Eq. 1, \\S4.1 and \\S4.4). A trace at offset
     P(y) = exp(-y^2 / 2 sigma^2) + f_l / (1 + (y / gamma)^2)
 
 -- a Gaussian core plus a Lorentzian near wing whose peak is the fraction
-``f_l`` of the core peak. The broad scattered-light halo (the Moffat term of
+``f_l`` of the core peak. The core can instead be flat-topped (``core =
+'disc'``): the image of a uniformly lit fibre face, a disc of radius ``r_d``
+whose chord profile 2 sqrt(r_d^2 - y^2) is convolved with a Gaussian of width
+``sigma``, normalised to unit peak. A Gaussian core fitted to a flat-topped
+profile leaves the shoulders to the wing and drives ``f_l`` toward zero. The broad scattered-light halo (the Moffat term of
 Paper II) varies over ~100 rows, so over a group of traces it is a pedestal;
 it is carried by a constant per group, as in the Paper II comb fit, or removed
 beforehand with ``extract.background = surface``.
@@ -71,34 +75,137 @@ SQ2PI = np.sqrt(2.0 * np.pi)
 # ---------------------------------------------------------------------------
 # Profile
 # ---------------------------------------------------------------------------
-def gl_pixel(dy, sigma, fl, gamma):
-    """Pixel-integrated G+L profile at offsets ``dy`` (rows) from the centre:
-    integral over [dy-0.5, dy+0.5] of exp(-y^2/2s^2) + fl / (1 + (y/g)^2).
-    Arguments broadcast."""
+CORES = ("gaussian", "disc")
+
+
+def _gpix(dy, sigma):
+    """Pixel-integrated unit-peak Gaussian: integral over [dy-0.5, dy+0.5]."""
     s = sigma * SQ2
-    g = sigma * SQPI2 * (erf((dy + 0.5) / s) - erf((dy - 0.5) / s))
+    return sigma * SQPI2 * (erf((dy + 0.5) / s) - erf((dy - 0.5) / s))
+
+
+def _disc_nodes(rd, sigma):
+    """Gauss-Chebyshev (second kind) nodes and weights for the chord profile
+    sqrt(1 - x^2) on [-1, 1]; the number of nodes follows r_d / sigma (16-26
+    nodes reach 1e-5 of the peak for r_d / sigma up to ~7)."""
+    ratio = float(np.nanmax(np.asarray(rd, float) / np.maximum(np.asarray(sigma, float), 0.3)))
+    n = int(np.clip(np.ceil(2.0 * ratio) + 6, 8, 40))
+    i = np.arange(1, n + 1)
+    x = np.cos(i * np.pi / (n + 1))
+    w = np.pi / (n + 1) * np.sin(i * np.pi / (n + 1)) ** 2
+    return x, w
+
+
+def _has_disc(rd):
+    return rd is not None and np.any(np.asarray(rd, float) > 1e-3)
+
+
+def core_pixel(dy, sigma, rd=None):
+    """Pixel-integrated core at offsets ``dy``: a unit-peak Gaussian, or with
+    ``rd`` the chord profile of a disc of radius ``rd`` convolved with that
+    Gaussian, normalised to unit peak (continuous profile at y = 0). r_d -> 0
+    gives the Gaussian. Arguments broadcast."""
+    if not _has_disc(rd):
+        return _gpix(dy, sigma)
+    dy, sigma, rd = np.broadcast_arrays(np.asarray(dy, float), np.asarray(sigma, float),
+                                        np.maximum(np.asarray(rd, float), 0.0))
+    out = np.zeros(dy.shape)
+    near = np.abs(dy) < rd + 8.0 * sigma + 1.0       # the core is < 1e-13 beyond
+    if not near.any():
+        return out
+    d, sg, r = dy[near], sigma[near], rd[near]
+    x, w = _disc_nodes(r, sg)
+    num = np.zeros(d.shape); den = np.zeros(d.shape)
+    for xi, wi in zip(x, w):
+        u = r * xi
+        num += wi * _gpix(d - u, sg)
+        den += wi * np.exp(-0.5 * (u / sg) ** 2)
+    out[near] = num / den
+    return out
+
+
+def core_terms(dy, sigma, rd):
+    """Core (disc or Gaussian) and its derivatives with respect to the offset
+    ``dy``, ``sigma`` and ``rd``: (C, dC/ddy, dC/dsigma, dC/drd). ``dy``
+    (nrow, ntrace); ``sigma``, ``rd`` (ntrace,)."""
+    sg = np.asarray(sigma, float)[None, :]
+    if rd is None:
+        rdv = np.zeros_like(sg)
+    else:
+        rdv = np.maximum(np.asarray(rd, float), 0.0)[None, :]
+    x, w = _disc_nodes(np.maximum(rdv, 1e-6), sg) if _has_disc(rd) else (np.array([0.0]), np.array([1.0]))
+    SG = np.broadcast_to(sg, dy.shape); RD = np.broadcast_to(rdv, dy.shape)
+    near = np.abs(dy) < RD + 8.0 * SG + 1.0          # the core is < 1e-13 beyond
+    out = [np.zeros(dy.shape) for _ in range(4)]
+    d, sgn, rdn = dy[near], SG[near], RD[near]
+    num = np.zeros(d.shape); dnd = np.zeros(d.shape); dns = np.zeros(d.shape)
+    dnr = np.zeros(d.shape)
+    den = np.zeros(d.shape); dds = np.zeros(d.shape); ddr = np.zeros(d.shape)
+    for xi, wi in zip(x, w):
+        u = rdn * xi
+        z = d - u
+        up = (z + 0.5) / (sgn * SQ2); um = (z - 0.5) / (sgn * SQ2)
+        G = sgn * SQPI2 * (erf(up) - erf(um))
+        ep, em = np.exp(-up ** 2), np.exp(-um ** 2)
+        dGdz = ep - em
+        num += wi * G
+        dnd += wi * dGdz
+        dns += wi * (G / sgn - SQ2 * (up * ep - um * em))
+        dnr += wi * (-xi) * dGdz
+        e = np.exp(-0.5 * (u / sgn) ** 2)
+        den += wi * e
+        dds += wi * e * u ** 2 / sgn ** 3
+        ddr += wi * e * (-u * xi / sgn ** 2)
+    C = num / den
+    out[0][near] = C
+    out[1][near] = dnd / den
+    out[2][near] = dns / den - C * dds / den
+    out[3][near] = dnr / den - C * ddr / den
+    return tuple(out)
+
+
+def core_norm(sigma, reach, rd=None):
+    """Integral of the core within +-``reach`` rows."""
+    if not _has_disc(rd):
+        return sigma * SQ2PI * erf(reach / (sigma * SQ2))
+    sigma, rd = np.broadcast_arrays(np.asarray(sigma, float), np.maximum(np.asarray(rd, float), 0.0))
+    x, w = _disc_nodes(rd, sigma)
+    num = np.zeros(sigma.shape); den = np.zeros(sigma.shape)
+    for xi, wi in zip(x, w):
+        u = rd * xi
+        num += wi * sigma * SQPI2 * (erf((reach - u) / (sigma * SQ2)) + erf((reach + u) / (sigma * SQ2)))
+        den += wi * np.exp(-0.5 * (u / sigma) ** 2)
+    return num / den
+
+
+def gl_pixel(dy, sigma, fl, gamma, rd=None):
+    """Pixel-integrated G+L profile at offsets ``dy`` (rows) from the centre:
+    integral over [dy-0.5, dy+0.5] of core(y) + fl / (1 + (y/g)^2), the core a
+    unit-peak Gaussian exp(-y^2/2s^2) or, with ``rd``, the flat-topped disc
+    core (:func:`core_pixel`). Arguments broadcast."""
+    g = core_pixel(dy, sigma, rd)
     lw = fl * gamma * (np.arctan((dy + 0.5) / gamma) - np.arctan((dy - 0.5) / gamma))
     return g + lw
 
 
-def gl_norm(sigma, fl, gamma, reach):
+def gl_norm(sigma, fl, gamma, reach, rd=None):
     """Integral of the G+L profile within +-``reach`` rows."""
-    return (sigma * SQ2PI * erf(reach / (sigma * SQ2))
-            + 2.0 * fl * gamma * np.arctan(reach / gamma))
+    return core_norm(sigma, reach, rd) + 2.0 * fl * gamma * np.arctan(reach / gamma)
 
 
-def gl_unit(dy, sigma, fl, gamma, reach):
+def gl_unit(dy, sigma, fl, gamma, reach, rd=None):
     """G+L profile normalised to unit integral within +-``reach``, zero beyond."""
-    p = gl_pixel(dy, sigma, fl, gamma) / gl_norm(sigma, fl, gamma, reach)
+    p = gl_pixel(dy, sigma, fl, gamma, rd) / gl_norm(sigma, fl, gamma, reach, rd)
     return np.where(np.abs(dy) <= reach + 0.5, p, 0.0)
 
 
-def auto_reach(sigma, fl, gamma, floor=2e-3, cap=80.0):
+def auto_reach(sigma, fl, gamma, floor=2e-3, cap=80.0, rd=None):
     """Distance (rows) where the profile falls below ``floor`` of the core peak."""
     sigma = float(np.median(sigma)); fl = float(np.median(fl)); gamma = float(np.median(gamma))
-    rg = sigma * np.sqrt(2.0 * np.log(1.0 / floor))
+    r0 = float(np.median(rd)) if rd is not None else 0.0
+    rg = r0 + sigma * np.sqrt(2.0 * np.log(1.0 / floor))
     rl = gamma * np.sqrt(max(fl / floor - 1.0, 0.0)) if fl > 0 else 0.0
-    return float(np.clip(max(rg, rl), 3.0 * sigma, cap))
+    return float(np.clip(max(rg, rl), 3.0 * sigma + r0, cap))
 
 
 def _ccd_var(model, gain, read_noise):
@@ -115,8 +222,9 @@ class GLModel:
 
     ``c_*`` are Legendre coefficients (nfib, order+1) in t = 2 (x - x0)/(x1 - x0) - 1
     for the core width ``sigma``, the profile-centre offset from the trace
-    ``dmu``, the wing peak ratio ``fl`` and log(``gamma``). ``cuts`` holds the
-    unsmoothed per-cut fits for QA."""
+    ``dmu``, the wing peak ratio ``fl`` and log(``gamma``); ``c_rd`` the disc
+    radius of a flat-topped core (``core = 'disc'``; None for a Gaussian
+    core). ``cuts`` holds the unsmoothed per-cut fits for QA."""
     x0: float
     x1: float
     c_sigma: np.ndarray
@@ -129,6 +237,8 @@ class GLModel:
     wings: str = "flat"
     source: str = ""
     cuts: Dict[str, np.ndarray] = field(default_factory=dict)
+    c_rd: Optional[np.ndarray] = None
+    core: str = "gaussian"
 
     @property
     def nfib(self) -> int:
@@ -151,10 +261,21 @@ class GLModel:
         gam = np.exp(self.c_lgam @ V.T)
         return sig, dmu, fl, gam
 
+    def disc(self, cols):
+        """Disc radius r_d (nfib, ncol) of a flat-topped core, or None."""
+        if self.c_rd is None or self.core != "disc":
+            return None
+        V = _leg.legvander(self._t(cols), self.c_rd.shape[1] - 1)
+        return np.maximum(self.c_rd @ V.T, 0.0)
+
     def summary(self) -> str:
-        sig, dmu, fl, gam = self.params([0.5 * (self.x0 + self.x1)])
-        return (f"{self.nfib} traces, core sigma {np.median(sig):.2f} rows "
-                f"(5-95%: {np.percentile(sig, 5):.2f}-{np.percentile(sig, 95):.2f}), "
+        mid = [0.5 * (self.x0 + self.x1)]
+        sig, dmu, fl, gam = self.params(mid)
+        rd = self.disc(mid)
+        core = (f"disc core r_d {np.median(rd):.2f} rows with sigma {np.median(sig):.2f} rows "
+                if rd is not None else f"core sigma {np.median(sig):.2f} rows ")
+        return (f"{self.nfib} traces, {core}"
+                f"(sigma 5-95%: {np.percentile(sig, 5):.2f}-{np.percentile(sig, 95):.2f}), "
                 f"wing f_l {np.median(fl):.3f}, gamma {np.median(gam):.1f} rows, "
                 f"reach +-{self.reach:.0f} rows, groups of {self.segment}, pitch {self.pitch:.1f}")
 
@@ -163,7 +284,9 @@ class GLModel:
         d = dict(x0=self.x0, x1=self.x1, c_sigma=self.c_sigma, c_dmu=self.c_dmu,
                  c_fl=self.c_fl, c_lgam=self.c_lgam, reach=self.reach,
                  segment=self.segment, pitch=self.pitch, wings=self.wings,
-                 source=self.source)
+                 source=self.source, core=self.core)
+        if self.c_rd is not None:
+            d["c_rd"] = self.c_rd
         for k, v in self.cuts.items():
             d["cut_" + k] = v
         np.savez(path, **d)
@@ -176,7 +299,9 @@ class GLModel:
                    c_dmu=z["c_dmu"], c_fl=z["c_fl"], c_lgam=z["c_lgam"],
                    reach=float(z["reach"]), segment=int(z["segment"]),
                    pitch=float(z["pitch"]), wings=str(z["wings"]),
-                   source=str(z["source"]), cuts=cuts)
+                   source=str(z["source"]), cuts=cuts,
+                   c_rd=(z["c_rd"] if "c_rd" in z.files else None),
+                   core=(str(z["core"]) if "core" in z.files else "gaussian"))
 
 
 # ---------------------------------------------------------------------------
@@ -358,17 +483,18 @@ def moffat_profile(dy, gm, q):
     return (1.0 + (dy / gm) ** 2) ** (-q)
 
 
-def slit_columns(rows, cen, sig, fl, gam, fm=0.0, gm=1.0, q=0.53):
-    """(nrow, ntrace) unit-amplitude profiles G + f_l L + f_m M of every trace."""
+def slit_columns(rows, cen, sig, fl, gam, fm=0.0, gm=1.0, q=0.53, rd=None):
+    """(nrow, ntrace) unit-amplitude profiles core + f_l L + f_m M of every trace."""
     dy = rows[:, None] - cen[None, :]
-    A = gl_pixel(dy, sig[None, :], fl[None, :], gam[None, :])
+    A = gl_pixel(dy, sig[None, :], fl[None, :], gam[None, :],
+                 None if rd is None else np.asarray(rd, float)[None, :])
     if fm:
         A = A + fm * moffat_profile(dy, gm, q)
     return A
 
 
 def fit_slit_wings(prof, cen, sig, *, pitch, slit_order=2, halo=True, q=0.53, edge=5,
-                   start=None, max_nfev=200):
+                   start=None, max_nfev=200, disc=False):
     """Wings and halo from the whole slit at one cut, with the cores fixed.
 
     Model of the whole cut: sum_i a_i [G(sigma_i) + f_l(s_i) L(gamma(s_i)) +
@@ -379,8 +505,10 @@ def fit_slit_wings(prof, cen, sig, *, pitch, slit_order=2, halo=True, q=0.53, ed
     ~gamma_m rows and the constant not at all -- the slit-scale shape is what
     separates them. Nonlinear: Legendre coefficients of f_l and log gamma
     along the slit (order ``slit_order``), f_m and log gamma_m; linear: every
-    amplitude and the constant. Returns dict(fl, gamma (per trace), fm, gm,
-    amp, const, rms, theta)."""
+    amplitude and the constant. ``disc``: the core is flat-topped, with a disc
+    radius r_d along the slit (Legendre, ``slit_order``) fitted here too.
+    Returns dict(fl, gamma, rd (per trace), fm, gm, amp, const, rms, theta);
+    theta = [f_l coeffs, log gamma coeffs, (r_d coeffs), (f_m, log gamma_m)]."""
     from scipy.optimize import least_squares
     ny = prof.size
     rows = np.arange(ny, dtype=float)
@@ -392,18 +520,21 @@ def fit_slit_wings(prof, cen, sig, *, pitch, slit_order=2, halo=True, q=0.53, ed
     sp = 2 * (cen - cen.min()) / max(float(np.ptp(cen)), 1.0) - 1
     Vs = _leg.legvander(sp, slit_order)
     dy = r[:, None] - cen[None, :]
-    G = gl_pixel(dy, sig[None, :], 0.0, 1.0)
-    M0 = None
+    G0 = None if disc else gl_pixel(dy, sig[None, :], 0.0, 1.0)
     k1 = slit_order + 1
+    kd = k1 if disc else 0
 
     def unpack(th):
         fl = np.clip(Vs @ th[:k1], 0.0, 1.0)
         gam = np.exp(Vs @ th[k1:2 * k1])
-        fm, gm = (th[2 * k1], float(np.exp(th[2 * k1 + 1]))) if halo else (0.0, 1.0)
-        return fl, gam, fm, gm
+        rd = np.maximum(Vs @ th[2 * k1:2 * k1 + kd], 0.0) if disc else None
+        j = 2 * k1 + kd
+        fm, gm = (th[j], float(np.exp(th[j + 1]))) if halo else (0.0, 1.0)
+        return fl, gam, fm, gm, rd
 
     def design(th):
-        fl, gam, fm, gm = unpack(th)
+        fl, gam, fm, gm, rd = unpack(th)
+        G = core_pixel(dy, sig[None, :], rd[None, :]) if disc else G0
         A = G + (fl * gam)[None, :] * (np.arctan((dy + 0.5) / gam[None, :])
                                        - np.arctan((dy - 0.5) / gam[None, :]))
         if halo:
@@ -424,6 +555,10 @@ def fit_slit_wings(prof, cen, sig, *, pitch, slit_order=2, halo=True, q=0.53, ed
                -1.5 * np.ones(slit_order)]
     ub = np.r_[0.3, 0.1 * np.ones(slit_order), np.log(8 * pitch), 1.5 * np.ones(slit_order)]
     th0 = np.r_[0.03, np.zeros(slit_order), np.log(pitch), np.zeros(slit_order)]
+    if disc:
+        lb = np.r_[lb, 0.0, -0.15 * pitch * np.ones(slit_order)]
+        ub = np.r_[ub, 0.6 * pitch, 0.15 * pitch * np.ones(slit_order)]
+        th0 = np.r_[th0, 1.6 * float(np.median(sig)), np.zeros(slit_order)]
     if halo:
         lb = np.r_[lb, 0.0, np.log(3 * pitch)]
         ub = np.r_[ub, 0.05, np.log(200 * pitch)]
@@ -433,11 +568,11 @@ def fit_slit_wings(prof, cen, sig, *, pitch, slit_order=2, halo=True, q=0.53, ed
     th0 = np.clip(th0, lb + 1e-9, ub - 1e-9)
     res = least_squares(resid, th0, bounds=(lb, ub), x_scale="jac", diff_step=1e-3,
                         max_nfev=max_nfev)
-    fl, gam, fm, gm = unpack(res.x)
+    fl, gam, fm, gm, rd = unpack(res.x)
     A = design(res.x)
     coef = solve(A)
     model = np.full(ny, np.nan); model[ok] = A @ coef
-    return dict(fl=fl, gamma=gam, fm=float(fm), gm=float(gm), amp=coef[:-1],
+    return dict(fl=fl, gamma=gam, rd=rd, fm=float(fm), gm=float(gm), amp=coef[:-1],
                 const=float(coef[-1]), theta=res.x, model=model,
                 rms=float(np.sqrt(np.mean((y - A @ coef) ** 2)) / pmax))
 
@@ -453,9 +588,11 @@ def refine_group_cores(prof, cen0, dmu, sig, st, *, pitch, segment=16, q=0.53, m
     nf = cen0.size
     order = np.argsort(cen0)
     fl, gam, fm, gm = st["fl"], st["gamma"], st["fm"], st["gm"]
+    rd = st.get("rd")
+    rdi = (lambda idx: None) if rd is None else (lambda idx: rd[idx])
     amp = np.asarray(st["amp"], float).copy()
     sig = np.asarray(sig, float).copy(); dmu = np.asarray(dmu, float).copy()
-    full = slit_columns(rows, cen0 + dmu, sig, fl, gam, fm, gm, q) * amp[None, :]
+    full = slit_columns(rows, cen0 + dmu, sig, fl, gam, fm, gm, q, rd) * amp[None, :]
     total = full.sum(axis=1) + st["const"]
     pmax = float(np.nanmax(prof))
     for (a, b) in _groups(nf, segment):
@@ -471,40 +608,64 @@ def refine_group_cores(prof, cen0, dmu, sig, st, *, pitch, segment=16, q=0.53, m
         k = idx.size
 
         def design(th):
-            return slit_columns(rr, cen0[idx] + th[:k], th[k:], fl[idx], gam[idx], fm, gm, q)
+            return slit_columns(rr, cen0[idx] + th[:k], th[k:], fl[idx], gam[idx], fm, gm, q,
+                                rdi(idx))
 
         def resid(th):
             A = design(th) * w[:, None]
             c, *_ = np.linalg.lstsq(A, y * w, rcond=None)
             return y * w - A @ c
 
+        def jac(th):
+            # variable projection (Kaufman): r = P_perp(theta) y w with the
+            # amplitudes eliminated; a parameter of trace i changes only
+            # column i, so dr/dtheta = -P_perp (dA_i/dtheta) c_i
+            dy = rr[:, None] - (cen0[idx] + th[:k])[None, :]
+            rdk = rdi(idx)
+            C, dCdy, dCds, _ = core_terms(dy, th[k:], rdk)
+            g = gam[idx][None, :]
+            vp = (dy + 0.5) / g; vm = (dy - 0.5) / g
+            A = C + (fl[idx] * gam[idx])[None, :] * (np.arctan(vp) - np.arctan(vm))
+            dAdy = dCdy + fl[idx][None, :] * (1.0 / (1.0 + vp ** 2) - 1.0 / (1.0 + vm ** 2))
+            if fm:
+                u = 1.0 + (dy / gm) ** 2
+                A = A + fm * u ** (-q)
+                dAdy = dAdy + fm * (-q) * u ** (-q - 1.0) * 2.0 * dy / gm ** 2
+            Aw = A * w[:, None]
+            Q, R = np.linalg.qr(Aw)
+            c = np.linalg.lstsq(R, Q.T @ (y * w), rcond=None)[0]
+            D = np.hstack([-dAdy * w[:, None] * c[None, :], dCds * w[:, None] * c[None, :]])
+            D = D - Q @ (Q.T @ D)                 # project out the amplitudes' span
+            return -D
+
         th0 = np.r_[dmu[idx], sig[idx]]
         lb = np.r_[dmu[idx] - 1.0, 0.5 * sig[idx]]
         ub = np.r_[dmu[idx] + 1.0, 2.0 * sig[idx]]
         try:
             res = least_squares(resid, np.clip(th0, lb + 1e-9, ub - 1e-9), bounds=(lb, ub),
-                                x_scale="jac", diff_step=1e-3, max_nfev=max_nfev)
+                                jac=jac, x_scale="jac", max_nfev=max_nfev)
         except Exception:
             continue
         dmu[idx] = res.x[:k]; sig[idx] = res.x[k:]
         A = design(res.x) * w[:, None]
         c, *_ = np.linalg.lstsq(A, y * w, rcond=None)
-        new = slit_columns(rows, cen0[idx] + dmu[idx], sig[idx], fl[idx], gam[idx], fm, gm, q) \
-            * c[None, :]
+        new = slit_columns(rows, cen0[idx] + dmu[idx], sig[idx], fl[idx], gam[idx], fm, gm, q,
+                           rdi(idx)) * c[None, :]
         total = total - full[:, idx].sum(axis=1) + new.sum(axis=1)
         full[:, idx] = new
     return dmu, sig
 
 
 def polish_slit(prof, cen0, sig, dmu, st, *, pitch, slit_order=2, halo=True, q=0.53, edge=5,
-                max_iter=40, tol=1e-7):
+                max_iter=40, tol=1e-7, disc=False):
     """Joint Levenberg-Marquardt fit of the whole-slit model of one cut: every
     trace's amplitude, centre offset and core width, the slit polynomials of
     f_l and log gamma, the halo (f_m, log gamma_m) and the constant, with an
     analytic Jacobian. The block steps of :func:`fit_cut_slit` reach the
     valley floor quickly but then crawl along it (cores and wings trade off);
     the joint step follows the valley. ``st`` is a :func:`fit_slit_wings`
-    result used as the start. Returns the same dict layout."""
+    result used as the start; ``disc`` adds the slit polynomial of the disc
+    radius of a flat-topped core. Returns the same dict layout."""
     ny = prof.size
     rows = np.arange(ny, dtype=float)
     ok = np.isfinite(prof) & (rows >= edge) & (rows <= ny - 1 - edge)
@@ -515,21 +676,23 @@ def polish_slit(prof, cen0, sig, dmu, st, *, pitch, slit_order=2, halo=True, q=0
     sp = 2 * (cen0 - cen0.min()) / max(float(np.ptp(cen0)), 1.0) - 1
     Vs = _leg.legvander(sp, slit_order)
     k1 = slit_order + 1
+    kd = k1 if disc else 0
     th = np.asarray(st["theta"], float)
     p = dict(a=np.asarray(st["amp"], float).copy(), d=np.asarray(dmu, float).copy(),
              s=np.asarray(sig, float).copy(), cf=th[:k1].copy(), cg=th[k1:2 * k1].copy(),
+             cr=th[2 * k1:2 * k1 + kd].copy(),
              fm=float(st["fm"]) if halo else 0.0, lgm=float(np.log(st["gm"])) if halo else 0.0,
              c=float(st["const"]))
     na = 3 * nf
-    npar = na + 2 * k1 + (2 if halo else 0) + 1
+    npar = na + 2 * k1 + kd + (2 if halo else 0) + 1
     lg_lo, lg_hi = np.log(0.8 * float(np.median(sig))), np.log(8 * pitch)
 
     def evaluate(p, jac=True):
         a, d, sg = p["a"], p["d"], np.maximum(p["s"], 0.3)
         fl = np.clip(Vs @ p["cf"], 0.0, 1.0); gam = np.exp(Vs @ p["cg"])
         dy = r[:, None] - (cen0 + d)[None, :]
-        up = (dy + 0.5) / (sg * SQ2); um = (dy - 0.5) / (sg * SQ2)
-        G = sg * SQPI2 * (erf(up) - erf(um))
+        rd = np.maximum(Vs @ p["cr"], 0.0) if disc else None
+        G, dGdy, dGds, dGdr = core_terms(dy, sg, rd)
         vp = (dy + 0.5) / gam; vm = (dy - 0.5) / gam
         AT = np.arctan(vp) - np.arctan(vm)
         Lw = fl * gam * AT
@@ -544,18 +707,19 @@ def polish_slit(prof, cen0, sig, dmu, st, *, pitch, slit_order=2, halo=True, q=0
             return res, None
         J = np.empty((r.size, npar))
         J[:, :nf] = P
-        ep, em = np.exp(-up ** 2), np.exp(-um ** 2)
-        dPdy = (ep - em) + fl * (1.0 / (1.0 + vp ** 2) - 1.0 / (1.0 + vm ** 2))
+        dPdy = dGdy + fl * (1.0 / (1.0 + vp ** 2) - 1.0 / (1.0 + vm ** 2))
         if halo:
             dPdy = dPdy + p["fm"] * (-2.0 * q * dy / gm ** 2) * (1.0 + z) ** (-q - 1.0)
         J[:, nf:2 * nf] = -dPdy * a                                  # d/d centre
-        dGds = G / sg - SQ2 * (up * ep - um * em)
         J[:, 2 * nf:na] = dGds * a                                   # d/d sigma
         dLdf = gam * AT                                              # d/d f_l per trace
         dLdg = fl * (AT - (vp / (1.0 + vp ** 2) - vm / (1.0 + vm ** 2)))   # d/d gamma
         J[:, na:na + k1] = (dLdf * a) @ Vs
         J[:, na + k1:na + 2 * k1] = (dLdg * gam * a) @ Vs            # d/d log-gamma coeffs
         j = na + 2 * k1
+        if disc:
+            J[:, j:j + kd] = (dGdr * a) @ Vs                         # d/d r_d coeffs
+            j += kd
         if halo:
             J[:, j] = Mh @ a
             J[:, j + 1] = (p["fm"] * 2.0 * q * z * (1.0 + z) ** (-q - 1.0)) @ a
@@ -575,6 +739,11 @@ def polish_slit(prof, cen0, sig, dmu, st, *, pitch, slit_order=2, halo=True, q=0
         cg[0] = np.clip(cg[0], lg_lo, lg_hi); cg[1:] = np.clip(cg[1:], -1.5, 1.5)
         q2["cf"], q2["cg"] = cf, cg
         j = na + 2 * k1
+        if disc:
+            cr = p["cr"] + dlt[j:j + kd]
+            cr[0] = np.clip(cr[0], 0.0, 0.6 * pitch); cr[1:] = np.clip(cr[1:], -0.15 * pitch, 0.15 * pitch)
+            q2["cr"] = cr
+            j += kd
         if halo:
             q2["fm"] = float(np.clip(p["fm"] + dlt[j], 0.0, 0.05))
             q2["lgm"] = float(np.clip(p["lgm"] + dlt[j + 1], np.log(3 * pitch), np.log(200 * pitch)))
@@ -610,21 +779,25 @@ def polish_slit(prof, cen0, sig, dmu, st, *, pitch, slit_order=2, halo=True, q=0
         res, J = evaluate(p)
     res, _ = evaluate(p, jac=False)
     fl = np.clip(Vs @ p["cf"], 0.0, 1.0); gam = np.exp(Vs @ p["cg"])
+    rd = np.maximum(Vs @ p["cr"], 0.0) if disc else None
     model = np.full(ny, np.nan); model[ok] = y - res / w
-    return dict(fl=fl, gamma=gam, fm=float(p["fm"]), gm=float(np.exp(p["lgm"])) if halo else 1.0,
+    return dict(fl=fl, gamma=gam, rd=rd, fm=float(p["fm"]),
+                gm=float(np.exp(p["lgm"])) if halo else 1.0,
                 amp=p["a"], const=float(p["c"]), sigma=np.maximum(p["s"], 0.3), dmu=p["d"],
-                theta=np.r_[p["cf"], p["cg"], ([p["fm"], p["lgm"]] if halo else [])],
+                theta=np.r_[p["cf"], p["cg"], p["cr"], ([p["fm"], p["lgm"]] if halo else [])],
                 model=model, rms=float(np.sqrt(np.mean((res / w) ** 2)) / pmax))
 
 
 def fit_cut_slit(prof, cen0, *, pitch, segment=16, slit_order=2, rounds=2, halo=True,
-                 q=0.53, sigma0=None, polish=True):
+                 q=0.53, sigma0=None, polish=True, core="gaussian"):
     """Whole-slit fit of one flat cut: start from group fits of the cores with
     Paper II wings (f_l 0.03, gamma = pitch), then ``rounds`` of [wings + halo
     + amplitudes + constant over the whole slit, cores of every group inside
     that model], a whole-slit fit, and (``polish``) a joint Levenberg-Marquardt
-    fit of everything (:func:`polish_slit`). Returns that dict plus
-    ``rms_history``.""" 
+    fit of everything (:func:`polish_slit`). ``core = 'disc'``: flat-topped
+    cores (disc radius along the slit, Gaussian width per trace), started from
+    the Gaussian group fits with sigma 0.6 x the Gaussian width and r_d of the
+    same second moment. Returns that dict plus ``rms_history``."""
     nf = cen0.size
     order = np.argsort(cen0)
     s0 = sigma0 if sigma0 else _fwhm_sigma(prof, cen0[order])
@@ -635,14 +808,19 @@ def fit_cut_slit(prof, cen0, *, pitch, segment=16, slit_order=2, rounds=2, halo=
                       wings=(0.03, pitch), bg_order=0)
         if r is not None:
             sig[order[a:b]] = r["sigma"]; dmu[order[a:b]] = r["dmu"]
+    disc = str(core).lower() == "disc"
+    if str(core).lower() not in CORES:
+        raise ValueError(f"core {core!r}: use {' | '.join(CORES)}")
+    if disc:                     # same second moment: sigma_G^2 = sigma^2 + r_d^2 / 4
+        sig = 0.6 * sig
     hist, start = [], None
     for _ in range(int(max(1, rounds))):
         st = fit_slit_wings(prof, cen0 + dmu, sig, pitch=pitch, slit_order=slit_order,
-                            halo=halo, q=q, start=start)
+                            halo=halo, q=q, start=start, disc=disc)
         hist.append(st["rms"]); start = st["theta"]
         dmu, sig = refine_group_cores(prof, cen0, dmu, sig, st, pitch=pitch, segment=segment, q=q)
     st = fit_slit_wings(prof, cen0 + dmu, sig, pitch=pitch, slit_order=slit_order, halo=halo,
-                        q=q, start=start)
+                        q=q, start=start, disc=disc)
     hist.append(st["rms"])
     if polish:
         # the halo has separate basins (a broad, nearly flat halo traded against
@@ -659,11 +837,11 @@ def fit_cut_slit(prof, cen0, *, pitch, segment=16, slit_order=2, rounds=2, halo=
         best = None
         for s0 in starts:                       # a short run from every start ...
             cand = polish_slit(prof, cen0, sig, dmu, s0, pitch=pitch, slit_order=slit_order,
-                               halo=halo, q=q, max_iter=15, tol=1e-10)
+                               halo=halo, q=q, max_iter=15, tol=1e-10, disc=disc)
             if best is None or cand["rms"] < best["rms"]:
                 best = cand
         st = polish_slit(prof, cen0, best["sigma"], best["dmu"], best, pitch=pitch,  # ... the best to the end
-                         slit_order=slit_order, halo=halo, q=q, max_iter=60, tol=1e-9)
+                         slit_order=slit_order, halo=halo, q=q, max_iter=60, tol=1e-9, disc=disc)
         hist.append(st["rms"])
     else:
         st.update(sigma=sig, dmu=dmu)
@@ -674,7 +852,8 @@ def fit_cut_slit(prof, cen0, *, pitch, segment=16, slit_order=2, rounds=2, halo=
 def fit_flat(data, coeffs, *, segment=16, ncuts=9, half=10, order=3, wings="flat",
              fixed_wings=None, reach=0.0, wing_floor=2e-3, reach_cap=80.0,
              bg_order=0, columns=None, mask=None, source="", verbose=True,
-             slit_order=2, halo=True, halo_q=0.53, rounds=3) -> GLModel:
+             slit_order=2, halo=True, halo_q=0.53, rounds=3, core="gaussian",
+             auto_gain=0.2) -> GLModel:
     """Calibrate the G+L profile of every trace on a continuum flat.
 
     ``data`` (ny, nx) with the dispersion along columns; ``coeffs`` the trace
@@ -691,7 +870,20 @@ def fit_flat(data, coeffs, *, segment=16, ncuts=9, half=10, order=3, wings="flat
       free constant (0.2.7 development; in a packed comb the wing pedestal
       trades off with that constant -- kept for comparison only).
     ``reach`` 0 = where the median profile falls below ``wing_floor`` of the
-    core peak."""
+    core peak. ``core``: ``gaussian``, ``disc`` (flat-topped, fitted with the
+    whole-slit model; the other wing modes use a Gaussian core) or ``auto``
+    (both fitted at the middle cut; disc when it lowers the residual rms by
+    more than ``auto_gain``, 20 %)."""
+    core = str(core or "gaussian").strip().lower()
+    if core not in CORES + ("auto",):
+        raise ValueError(f"core {core!r}: use auto | {' | '.join(CORES)}")
+    if core == "auto" and wings != "flat":
+        core = "gaussian"
+    if core == "disc" and wings != "flat":
+        if verbose:
+            print(f"[glcomb] the flat-topped (disc) core is fitted with the whole-slit model "
+                  f"(wings 'flat'); wings {wings!r} uses a Gaussian core")
+        core = "gaussian"
     data = np.asarray(data, float)
     if mask is not None:
         data = np.where(mask, np.nan, data)
@@ -704,6 +896,14 @@ def fit_flat(data, coeffs, *, segment=16, ncuts=9, half=10, order=3, wings="flat
     if columns is None:
         columns = np.linspace(margin, nx - 1 - margin, int(max(3, ncuts))).round().astype(int)
     columns = np.asarray(columns, int)
+    if mask is not None:                 # move cuts off masked columns (chip gaps)
+        colbad = np.asarray(mask, bool).mean(axis=0) > 0.5
+        usable = np.array([colbad[max(0, c - half):c + half + 1].mean() < 0.25
+                           for c in range(nx)])
+        usable[:margin] = False; usable[nx - margin:] = False
+        if usable.any():
+            ok = np.where(usable)[0]
+            columns = np.unique(ok[np.argmin(np.abs(ok[None, :] - columns[:, None]), axis=1)])
     mid = nx // 2
     cmid = np.array([np.polyval(c, mid) for c in coeffs])
     order_sp = np.argsort(cmid)
@@ -716,6 +916,7 @@ def fit_flat(data, coeffs, *, segment=16, ncuts=9, half=10, order=3, wings="flat
     gfl = np.full((nc, len(groups)), np.nan); ggam = np.full_like(gfl, np.nan)
     gconst = np.full_like(gfl, np.nan); grms = np.full_like(gfl, np.nan)
     SFL = np.full((nc, nf), np.nan); SGAM = np.full((nc, nf), np.nan)
+    SRD = np.full((nc, nf), np.nan)
     HALO = np.full((nc, 4), np.nan)
     mid_prof = mid_model = None
     x0, x1 = 0.0, float(nx - 1)
@@ -733,6 +934,24 @@ def fit_flat(data, coeffs, *, segment=16, ncuts=9, half=10, order=3, wings="flat
         else:
             FFL = np.repeat(np.broadcast_to(f0, (nf,))[:, None], columns.size, axis=1)
             FGAM = np.repeat(np.broadcast_to(g0, (nf,))[:, None], columns.size, axis=1)
+    core_choice = None
+    if core == "auto":
+        xm = int(columns[nc // 2])
+        with np.errstate(all="ignore"):
+            pm = np.nanmedian(data[:, max(0, xm - half):min(nx, xm + half + 1)], axis=1)
+        cm_ = np.array([np.polyval(coeffs[i], xm) for i in order_sp])
+        s0m = _fwhm_sigma(pm, cm_)
+        s0m = s0m if np.isfinite(s0m) else pitch / 4.5
+        rr = {}
+        for cc in CORES:
+            rr[cc] = fit_cut_slit(pm, cm_, pitch=pitch, segment=segment, slit_order=slit_order,
+                                  rounds=rounds, halo=halo, q=halo_q, sigma0=s0m, core=cc)["rms"]
+        core = "disc" if rr["disc"] < (1.0 - auto_gain) * rr["gaussian"] else "gaussian"
+        core_choice = (rr["gaussian"], rr["disc"], core)
+        if verbose:
+            print(f"[glcomb] core auto at x={xm}: whole-slit residual rms {100 * rr['gaussian']:.2f}% "
+                  f"(Gaussian core) vs {100 * rr['disc']:.2f}% (flat-topped disc core) of peak "
+                  f"-> {core}")
     for ic, x in enumerate(columns):
         lo = max(0, x - half); hi = min(nx, x + half + 1)
         with np.errstate(all="ignore"):
@@ -743,10 +962,12 @@ def fit_flat(data, coeffs, *, segment=16, ncuts=9, half=10, order=3, wings="flat
             s0 = pitch / 4.5
         if wings == "flat":
             st = fit_cut_slit(prof, cen, pitch=pitch, segment=segment, slit_order=slit_order,
-                              rounds=rounds, halo=halo, q=halo_q, sigma0=s0)
+                              rounds=rounds, halo=halo, q=halo_q, sigma0=s0, core=core)
             S[ic, order_sp] = st["sigma"]; M[ic, order_sp] = st["dmu"]
             A[ic, order_sp] = st["amp"]
             SFL[ic, order_sp] = st["fl"]; SGAM[ic, order_sp] = st["gamma"]
+            if st.get("rd") is not None:
+                SRD[ic, order_sp] = st["rd"]
             HALO[ic] = (st["fm"], st["gm"], st["const"], st["rms"])
             for ig, (a, b) in enumerate(groups):
                 gfl[ic, ig] = np.median(st["fl"][a:b]); ggam[ic, ig] = np.median(st["gamma"][a:b])
@@ -754,7 +975,8 @@ def fit_flat(data, coeffs, *, segment=16, ncuts=9, half=10, order=3, wings="flat
             if ic == nc // 2:
                 mid_prof, mid_model = prof, st["model"]
             if verbose:
-                print(f"[glcomb] cut x={x}: whole slit -- sigma {np.nanmedian(st['sigma']):.2f} rows, "
+                rdt = (f"disc r_d {np.median(st['rd']):.2f} rows, " if st.get("rd") is not None else "")
+                print(f"[glcomb] cut x={x}: whole slit -- {rdt}sigma {np.nanmedian(st['sigma']):.2f} rows, "
                       f"f_l {np.median(st['fl']):.3f}, gamma {np.median(st['gamma']):.1f}, halo "
                       f"f_m {st['fm']:.4f} gamma_m {st['gm']:.0f}, residual rms "
                       f"{100 * st['rms']:.2f}% of peak")
@@ -826,6 +1048,12 @@ def fit_flat(data, coeffs, *, segment=16, ncuts=9, half=10, order=3, wings="flat
             cf[i] = c if c is not None else np.r_[np.nanmedian(SFL), np.zeros(ordx)]
             c = _robust_legfit(t, np.log(SGAM[:, i]), ordx)
             cg[i] = c if c is not None else np.r_[np.log(np.nanmedian(SGAM)), np.zeros(ordx)]
+    crd = None
+    if core == "disc":                       # disc radius per trace along the dispersion
+        crd = np.zeros((nf, ordx + 1))
+        for i in range(nf):
+            c = _robust_legfit(t, SRD[:, i], ordx)
+            crd[i] = c if c is not None else np.r_[np.nanmedian(SRD), np.zeros(ordx)]
     if wings == "none":
         cf[:] = 0.0; cg[:] = 0.0
     elif wings == "fixed":
@@ -838,16 +1066,31 @@ def fit_flat(data, coeffs, *, segment=16, ncuts=9, half=10, order=3, wings="flat
             cf[:, 0] = np.broadcast_to(f0, (nf,)); cg[:, 0] = np.log(np.broadcast_to(g0, (nf,)))
     model = GLModel(x0=x0, x1=x1, c_sigma=cs, c_dmu=cm, c_fl=cf, c_lgam=cg,
                     reach=0.0, segment=int(segment), pitch=pitch, wings=str(wings),
-                    source=str(source),
+                    source=str(source), c_rd=crd, core=core,
                     cuts=dict(columns=columns, sigma=S, dmu=M, amp=A, group_fl=gfl,
                               group_gamma=ggam, group_const=gconst, group_rms=grms,
                               group_edges=np.array(groups, int), order=order_sp,
                               **({} if wings != "flat" else dict(
-                                  slit_fl=SFL, slit_gamma=SGAM, halo=HALO,
+                                  slit_fl=SFL, slit_gamma=SGAM, halo=HALO, slit_rd=SRD,
+                                  **({} if core_choice is None else dict(
+                                      core_auto=np.array(core_choice[:2], float))),
                                   mid_prof=mid_prof, mid_model=mid_model))))
+    if wings == "flat":
+        # where the summed-wing pedestal is not constant -- the features that
+        # separate the wing from a constant background in the whole-slit fit
+        sp = cmid[order_sp]
+        ngap = int(np.sum(np.diff(sp) > 1.5 * pitch))
+        icm = nc // 2
+        am = A[icm, order_sp]
+        dead = np.isfinite(am) & (am < 0.05 * np.nanmedian(am))
+        ndead = int(dead.sum())
+        model.cuts["constraints"] = np.array([2, ngap, ndead], int)
+        if verbose:
+            print(f"[glcomb] wing constraints along the slit (pedestal not constant): the 2 slit "
+                  f"ends, {ngap} gap(s) between slit blocks, {ndead} dead fibre(s)")
     sig, _, fl, gam = model.params([mid])
     model.reach = float(reach) if reach and reach > 0 else auto_reach(
-        sig, fl, gam, floor=wing_floor, cap=reach_cap)
+        sig, fl, gam, floor=wing_floor, cap=reach_cap, rd=model.disc([mid]))
     if verbose:
         print(f"[glcomb] profile model: {model.summary()}")
     return model
@@ -874,7 +1117,7 @@ def _solve_batch(N, rhs, ridge):
 
 
 def measure_shift(data, cen, sig, fl, gam, reach, groups, order_sp, pitch, *,
-                  columns, half=10, srange=4.0, step=0.25, bg_order=1):
+                  columns, half=10, srange=4.0, step=0.25, bg_order=1, rd=None):
     """Rigid offset (rows) of all traces that best fits the frame at ``columns``:
     a grid search over +-``srange`` refined by a parabola, per column, and the
     median over columns. ``cen`` etc. are (nfib, nx) arrays."""
@@ -902,7 +1145,8 @@ def measure_shift(data, cen, sig, fl, gam, reach, groups, order_sp, pitch, *,
             jdx = order_sp[ia:ib]
             for g, d in enumerate(grid):
                 P = gl_unit(rows[:, None] - (cen[jdx, x] + d)[None, :], sig[jdx, x][None, :],
-                            fl[jdx, x][None, :], gam[jdx, x][None, :], reach)
+                            fl[jdx, x][None, :], gam[jdx, x][None, :], reach,
+                            None if rd is None else rd[jdx, x][None, :])
                 Am = np.column_stack([P, _bg_cols(rows, bg_order)]) if bg_order >= 0 else P
                 coef, *_ = np.linalg.lstsq(Am * w[:, None], y * w, rcond=None)
                 chi[g] += float(np.sum((w * (y - Am @ coef)) ** 2))
@@ -940,7 +1184,7 @@ def bg_order_of(background) -> int:
 
 def _solve_groups(data, bad, cen, sig, fl, gam, R, groups, order_sp, m, pitch, *,
                   gain, read_noise, bgo, clip, ridge, chunk, want_model, bgimg=None,
-                  col_step=1):
+                  col_step=1, rd=None):
     """One joint solve of the whole frame, group by group (see the module
     docstring). ``data`` is background-subtracted; ``bgimg`` is the background
     that was removed, added back in the noise model so its photon noise is in
@@ -974,7 +1218,8 @@ def _solve_groups(data, bad, cen, sig, fl, gam, R, groups, order_sp, m, pitch, *
             good = valid & ~bad[rc, xs[:, None]]
             dy = r[:, :, None] - cen[S][:, xs].T[:, None, :]        # (nc, nr, ns)
             P = gl_unit(dy, sig[S][:, xs].T[:, None, :], fl[S][:, xs].T[:, None, :],
-                        gam[S][:, xs].T[:, None, :], R)
+                        gam[S][:, xs].T[:, None, :], R,
+                        None if rd is None else rd[S][:, xs].T[:, None, :])
             if bgo >= 0:
                 span = np.maximum(hi[xs] - lo[xs], 1)[:, None]
                 tt = 2.0 * (r - lo[xs][:, None]) / span - 1.0
@@ -1159,6 +1404,7 @@ def extract_joint_gl(image, coeffs, model: GLModel, *, gain=1.0, read_noise=3.5,
     cols = np.arange(nx)
     cen = np.array([np.polyval(c, cols) for c in coeffs])
     sig, dmu, fl, gam = model.params(cols)
+    rd = model.disc(cols)
     cen = cen + dmu
     R = float(reach) if reach and reach > 0 else float(model.reach)
     order_sp = np.argsort(cen[:, nx // 2])
@@ -1179,7 +1425,7 @@ def extract_joint_gl(image, coeffs, model: GLModel, *, gain=1.0, read_noise=3.5,
                  else np.linspace(50, nx - 51, 7).astype(int))
         dshift, per = measure_shift(np.where(bad, np.nan, data - bgimg), cen, sig, fl, gam, R,
                                     groups, order_sp, pitch, columns=mcols, srange=shift_range,
-                                    bg_order=max(bgo, 0) if mode != "none" else -1)
+                                    bg_order=max(bgo, 0) if mode != "none" else -1, rd=rd)
         cen = cen + dshift
         if verbose:
             spread = f", spread {np.ptp(per):.2f}" if per.size > 1 else ""
@@ -1187,8 +1433,8 @@ def extract_joint_gl(image, coeffs, model: GLModel, *, gain=1.0, read_noise=3.5,
                   f"(median of {per.size} cuts{spread})")
 
     m = int(margin) if margin and margin > 0 else int(np.ceil((R + 0.5 * pitch) / pitch))
-    kw = dict(gain=gain, read_noise=read_noise, bgo=bgo, clip=clip, ridge=ridge, chunk=chunk)
-    smed = float(np.median(sig))
+    kw = dict(gain=gain, read_noise=read_noise, bgo=bgo, clip=clip, ridge=ridge, chunk=chunk, rd=rd)
+    smed = float(np.median(sig)) + (0.5 * float(np.median(rd)) if rd is not None else 0.0)
     nruns = 0
     if mode == "gaps":
         step = int(max(1, bg_step))

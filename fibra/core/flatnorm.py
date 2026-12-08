@@ -19,12 +19,16 @@ from ..containers import RSS
 
 
 def fit_row(row, x, method="chebyshev", order=5, edge_cut=100, sigma=3.0, iters=5,
-            return_rejected=False):
+            return_rejected=False, mask=None):
     """Robust iterative continuum fit of one fiber row. Returns the fitted model
     (or ``(model, rejected_mask)`` when ``return_rejected`` is set, where the mask
-    is True for interior points clipped as outliers -- as Tier-0's fit_single_row)."""
+    is True for interior points clipped as outliers -- as Tier-0's fit_single_row).
+    ``mask`` (True = bad, e.g. chip-gap columns) keeps pixels out of the fit."""
     ncol = row.size
     base = (x >= edge_cut) & (x < ncol - edge_cut)
+    if mask is not None:
+        base &= ~np.asarray(mask, bool)
+    base &= np.isfinite(row)
     active = base.copy()
     fit = np.zeros(ncol)
     for _ in range(iters):
@@ -39,8 +43,8 @@ def fit_row(row, x, method="chebyshev", order=5, edge_cut=100, sigma=3.0, iters=
             fit = Legendre.fit(fx, fy, order)(x)
         elif method == "cubicspline":
             knots = np.linspace(fx[0], fx[-1], int(order) + 2)
-            idx = np.clip(knots.astype(int), 0, ncol - 1)
-            fit = CubicSpline(knots, row[idx], bc_type="not-a-knot")(x)
+            kv = np.interp(knots, fx, fy)          # knot values from the fitted pixels
+            fit = CubicSpline(knots, kv, bc_type="not-a-knot")(x)
         else:
             raise ValueError(f"unknown method '{method}'")
         resid = row - fit
@@ -73,9 +77,10 @@ def normalise_flat(rss: RSS, *, method="chebyshev", order=5, sigma=3.0, iters=5,
     x = np.arange(ncol)
 
     fits_arr = np.zeros_like(data)
+    bad = None if rss.mask is None else np.asarray(rss.mask, bool)
     for y in range(nfib):
         f = fit_row(data[y], x, method=method, order=order, edge_cut=edge_cut,
-                    sigma=sigma, iters=iters)
+                    sigma=sigma, iters=iters, mask=None if bad is None else bad[y])
         f[f == 0.0] = 1e-10
         fits_arr[y] = f
 
@@ -139,7 +144,14 @@ def divide_by_flat(science: RSS, master_flat: RSS, *, floor: float = 1e-6,
             # injecting the flat's noise into downstream weighting
             vf = np.asarray(master_flat.var, float)
             var = np.where(bad, var, var + (sci ** 2) * vf / (safe ** 4))
-    out = RSS(flux=flux, var=var, mask=science.mask, wavelength=science.wavelength,
+    mk = None
+    if science.mask is not None or master_flat.mask is not None:
+        mk = np.zeros(sci.shape, bool)
+        if science.mask is not None:
+            mk |= np.asarray(science.mask, bool)
+        if master_flat.mask is not None:
+            mk |= np.asarray(master_flat.mask, bool)
+    out = RSS(flux=flux, var=var, mask=mk, wavelength=science.wavelength,
               fibermap=science.fibermap, header=science.header.copy())
     # carry the master flat's own history into the science product: without this
     # the illumination correction and the normalisation settings live only on

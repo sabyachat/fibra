@@ -1,0 +1,82 @@
+\section{The engine: configuration, chain and products}\label{sec:engine}
+
+fibra has three layers. The stage functions in \code{fibra.core} take an input product and parameters and return the output product; they do no file handling. A single engine (\code{fibra.pipeline}) resolves the inputs, runs the stages in order, writes and caches the products, and records what was done. Two front ends drive the same engine: the command line (\code{fibra run}) and the window program. A reduction made in a single front end is therefore reproduced by the other with the same configuration.
+
+\subsection{Configuration}
+
+A reduction is described by a single YAML file. It names the instrument, lists the stages to run, and holds a single block of parameters per stage (\p{paths}, \p{detproc}, \p{cosrem}, \p{traceflex}, \p{extract}, \p{wavecal}, \p{flexure}, \p{flatnorm}, \p{illum}, \p{crosstalk}, \p{skysub}, \p{stdcor}, \p{fluxcal}, \p{telluric}, \p{cube}, \p{combine}). On loading, every value is converted to the type of the parameter's default, so \code{1e-17} written without a decimal point is read as a number and not as a string. Unknown keys are ignored.
+
+\paragraph{Targets.} A \p{targets} block stores named bundles of settings, usually \code{standard} and \code{science}. A bundle is a snapshot of \p{section.key} values; making a target active writes its values over the top-level ones. A value in the active target's bundle therefore takes precedence over the same key at the top level, and an edit of the top-level value has no effect while the bundle defines it. Per-target files (flats, arcs, trace frames, bias and dark frames, illumination files) that a bundle does not define are reset to their defaults when it becomes active, so a file of the previously active target is not carried over. The active target also filters the stage list: for \code{science} the standard-star stage \p{stdcor} is dropped, and for \code{standard} the chain stops after \p{stdcor}.
+
+\paragraph{Instrument description.} The instrument file supplies the detector gain, read noise and plate scale, the default fiber map, the frame-typing rules, the non-telecentricity law used by sky zoning (Section~\ref{sec:skysub}) and optional default parameters. The instrument's default parameters are written into a configuration when it is created (\code{fibra setup}, or a new configuration in the program); after that, the configuration file alone sets the parameters of a run.
+
+\subsection{The stage chain}
+
+The default chain is
+\begin{center}\small\code{detproc} $\to$ \code{cosrem} $\to$ \code{traceflex} $\to$ \code{extract} $\to$ \code{flatfield} $\to$ \code{wavecal} $\to$ \code{flexure} $\to$ \code{skysub} $\to$ \code{stdcor} $\to$ \code{fluxcal} $\to$ \code{telluric} $\to$ \code{cube} $\to$ \code{combine}\end{center}
+Two rules are enforced when a configuration is loaded. Older configurations that list \code{flatnorm} and \code{illum} as separate stages are converted to the single \code{flatfield} stage, which reads both parameter blocks. And \code{flatfield} is moved before \code{wavecal} if it was listed after it: flat-fielding divides two spectra pixel by pixel, which requires the science and the flat to be on the same detector grid, before the science is resampled in wavelength.
+
+Calibration frames are extracted with the trace of the science frame. When \p{extract} runs, it also extracts the flat (\code{flat\_rss.fits}) and the arc (\code{arc\_rss.fits}) with the same trace and the same apertures, so the later stages reuse them; a stage that needs either of them and finds none extracts it then. The arc is never passed through cosmic-ray removal, because the detection would flag the sharp arc lines (Section~\ref{sec:cosrem}).
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}llX@{}}\toprule
+stage & product & content\\\midrule
+detproc & \code{<frame>\_proc.fits} & 2-D frame in electrons, with variance and mask\\
+cosrem & \code{<frame>\_cr.fits} & 2-D frame with cosmic rays replaced and flagged\\
+traceflex & \code{<frame>\_tflex.fits} & the same frame with the trace offset from the flat and the decision to correct it in its header\\
+extract & \code{<frame>\_rss.fits} & row-stacked spectra on the detector grid\\
+flatfield & \code{<frame>\_ff.fits} & spectra divided by the master flat\\
+wavecal & \code{<frame>\_wcal.fits} & spectra resampled to a common wavelength grid\\
+flexure & \code{<frame>\_flex.fits} & wavelength zero point corrected from sky lines\\
+skysub & \code{<frame>\_ss.fits} & sky-subtracted spectra\\
+stdcor & \code{<frame>\_std1d.fits} & 1-D standard-star spectrum (standard target only)\\
+fluxcal & \code{<frame>\_fluxcal.fits} & spectra in erg\,s$^{-1}$\,cm$^{-2}$\,\AA$^{-1}$\\
+telluric & \code{<frame>\_tell.fits} & telluric absorption divided out\\
+cube & \code{<frame>\_cube.fits} & reconstructed data cube\\\midrule
+shared & \code{flat\_rss.fits}, \code{arc\_rss.fits} & extracted flat and arc\\
+ & \code{master\_flat.fits} & normalised, illumination-corrected flat\\
+ & \code{arc\_rss\_wcal.fits} & arc resampled to the science grid (\p{wavecal.save\_arc})\\
+ & \code{qa\_report.json}, \code{\_store.json} & quality metrics and the product index\\
+\bottomrule\end{tabularx}
+\end{center}
+
+\subsection{Provenance and reuse}
+
+Every product carries a key, written to the header as \code{FIBRKEY} together with the stage name (\code{FIBRSTG}). The key of a stage is a SHA-1 hash of the frame identity followed by the name and the complete parameter block of that stage and of every earlier stage, in order. Files that a stage reads as data enter the hash through their content: the aperture table, the aperture-loss profile, the flat used for the aperture-loss model, the profile frame of the \p{crosstalk} block (whose parameters enter the \code{extract} key because they set the cross-talk correction), the trace flat when the joint extraction calibrates its profile model on it, the instrument description's wing when it is used (\p{extract.joint\_wings} \code{fixed}) and, with \p{skysub.method} = \code{sky\_frame}, the sky exposure. The \code{flatfield} key folds in both the \p{flatnorm} and the \p{illum} blocks. A code revision that changes a stage's output without a parameter change is also mixed into that stage's key (in 0.2.8: \code{detproc} 2, \code{cosrem} 1, \code{traceflex} 1, \code{extract} 5, \code{wavecal} 3 and \code{cube} 1), so products made by the earlier code are not reused. The trace-flexure decision can differ between runs with the same parameters (\p{traceflex.apply} \code{ask}); the extraction records the trace shift it used (\code{TRSHIFT}), and a cached extraction whose shift differs from the current decision is extracted again.
+
+Because the key is cumulative, a change of any parameter changes the key of its stage and of every later stage. A run with \code{--reuse} reads a product from disk only when its stored key equals the key computed for the current configuration; the index \code{\_store.json} records the key and path of every product written. \code{--from STAGE} recomputes from that stage onward, seeding it from the product of the previous stage, and \code{--only STAGE} recomputes a single stage. When the previous stage has no valid product (for example \code{stdcor}, which writes nothing for a science frame), the engine walks back to the nearest stage that has a valid product.
+
+\subsection{The error model through the chain}\label{sec:errormodel}
+
+The variance is created once, at the pixel level, and every later stage transforms it by the rule of its own operation. Table~\ref{tab:var} summarises the rules; the stage sections give the details. Where a rule is an approximation, the stage section says so.
+
+\begin{table}[ht]\centering\small
+\caption{How each stage transforms the variance $V$ and the mask.}\label{tab:var}
+\begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}\toprule
+stage & variance & mask\\\midrule
+detproc & created: $V=\max(N_{\rm e},0)+R^2$ in electrons, $V=D/g+(R/g)^2$ when the frame stays in ADU & bad-pixel mask and non-finite pixels; those get $V=\infty$\\
+cosrem & recomputed from the cleaned frame, $V=(\max(D,0)\,g_{\rm f}+R^2)/g_{\rm f}^2$ ($g_{\rm f}=1$ for a frame in electrons); flagged pixels $\times10^3$ & flagged pixels added\\
+extract (boxcar) & $\sum_y w^2 V$, plus the background-estimate variance & a fiber pixel is flagged when any summed pixel was\\
+extract (optimal, joint) & $1/\sum P^2/V_{\rm model}$ & not carried\\
+cross-talk & $+\sum_j c_{ij}^2 V_j$ & unchanged\\
+aperture loss & $/f^2$ & pixels with $f\le0.05$ flagged\\
+illumination & $\times k^2$; smooth model adds $F^2\sigma_{\rm rel}^2$ & fibers below \p{illum.min\_throughput} flagged\\
+flat division & $/m^2$, plus $F^2 V_m/m^4$ when \p{flatnorm.propagate\_flat\_var} & unchanged\\
+wavecal & resampled with the same operator as the flux & not carried by the resampling\\
+flexure & unchanged (only the wavelength labels move) & unchanged\\
+skysub & zones: unchanged (the noise of the sky model is not added); sky frame: $+k^2V^S$ & unchanged\\
+fluxcal & $\times$ (calibration factor)$^2$ & unchanged\\
+telluric & $/T^2$ & unchanged\\
+cube & inverse variance $1/\sum_i w_i'^2/{\rm ivar}_i$ & not carried\\
+\bottomrule\end{tabularx}
+\end{table}
+
+\subsection{File locations}
+
+The \p{paths} block names the folders and shared files of a target.
+
+%%PARAMS:paths%%
+
+\subsection{Quality report}
+
+After a run, each stage's product yields a few metrics (for example the median signal-to-noise ratio of an RSS from its flux and inverse variance). The metrics of all frames are written to \code{qa\_report.json}. For a stage with the metric present on at least three frames, a frame is flagged when its robust z-score, $0.6745\,(v-\tilde v)/{\rm MAD}$, exceeds 3.5. With fewer than three frames no outliers can be flagged.

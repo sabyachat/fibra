@@ -22,6 +22,12 @@ File format (CSV, ``#`` comments allowed, optional header line)::
 
     fiber, col, centre, lower, upper      asymmetric
     fiber, col, centre, half              symmetric: lower = -half, upper = +half
+    fiber, exclude                        the fiber is masked in the extracted spectra
+
+Excluding a fiber or shrinking its aperture to a small half-width is the
+mitigation for a fiber whose profile width differs from the flat's (the width
+check of :mod:`fibra.core.tracereg`); in a joint extraction an excluded fiber
+stays in the model, so its light is still not given to its neighbours.
 
 :func:`aperture_bounds` turns a set into the per-column ``(centre, lo, hi)``
 arrays the extraction uses, with the optional neighbour-midpoint clipping
@@ -51,11 +57,15 @@ class ApertureSet:
         self.lower = float(lower)
         self.upper = float(upper)
         self.fibers: Dict[int, List[Knot]] = {}
+        self.excluded: set = set()
 
     # -- queries ---------------------------------------------------------
     def is_uniform(self) -> bool:
         """True when every fiber uses the default pair (the pre-existing behaviour)."""
-        return not self.fibers
+        return not self.fibers and not self.excluded
+
+    def exclude(self, i: int) -> None:
+        self.excluded.add(self._check_fiber(i))
 
     def has_entry(self, i: int) -> bool:
         return int(i) in self.fibers
@@ -170,6 +180,7 @@ class ApertureSet:
     def copy(self) -> "ApertureSet":
         a = ApertureSet(self.nfib, self.lower, self.upper)
         a.fibers = {i: list(k) for i, k in self.fibers.items()}
+        a.excluded = set(self.excluded)
         return a
 
     # -- tables ----------------------------------------------------------
@@ -201,15 +212,19 @@ class ApertureSet:
                  "# fiber: 1-based; col: dispersion column of the knot, -1 = all wavelengths;",
                  "# centre: offset from the trace (px); lower < 0 < upper: bounds from the shifted centre (px)",
                  "# symmetric alternative: 4 columns  fiber, col, centre, half",
+                 "# a row 'fiber, exclude' masks that fiber in the extracted spectra",
                  "fiber,col,centre,lower,upper"]
         for f, col, c, lo, hi in rows:
             lines.append(f"{f},{col:g},{c:.3f},{lo:.3f},{hi:.3f}")
+        for i in sorted(self.excluded):
+            lines.append(f"{i + 1},exclude")
         return "\n".join(lines) + "\n"
 
     def load_text(self, text: str, *, replace: bool = True) -> int:
         """Parse a table (see module docstring). Returns the number of knots read.
         ``replace=False`` merges into the existing entries."""
         new: Dict[int, List[Knot]] = {}
+        excl = set()
         names = None
         n = 0
         for ln, raw in enumerate(text.splitlines(), start=1):
@@ -218,6 +233,13 @@ class ApertureSet:
                 continue
             parts = [p.strip() for p in s.replace(";", ",").replace("\t", ",").split(",")]
             parts = [p for p in parts if p != ""] if "," in s else s.split()
+            if len(parts) == 2 and _isnum(parts[0]) and parts[1].lower() in ("exclude", "excluded", "mask"):
+                i = int(round(float(parts[0]))) - 1
+                if not 0 <= i < self.nfib:
+                    raise ValueError(f"aperture table line {ln}: fiber {parts[0]} outside 1..{self.nfib}")
+                excl.add(i)
+                n += 1
+                continue
             if names is None and any(not _isnum(p) for p in parts):
                 names = [p.lower() for p in parts]           # header line
                 continue
@@ -261,8 +283,10 @@ class ApertureSet:
             new[i] = per if per else uni[-1:]
         if replace:
             self.fibers = new
+            self.excluded = excl
         else:
             self.fibers.update(new)
+            self.excluded |= excl
         return n
 
     def write(self, path: str, template: bool = False) -> str:
@@ -294,12 +318,14 @@ class ApertureSet:
         return a
 
     def summary(self) -> str:
-        if self.is_uniform():
-            return f"uniform aperture {self.lower:g}..{self.upper:g} px on all {self.nfib} fibers"
+        ex = (f"; {len(self.excluded)} excluded: "
+              + ", ".join(str(i + 1) for i in sorted(self.excluded)[:20])) if self.excluded else ""
+        if not self.fibers:
+            return f"uniform aperture {self.lower:g}..{self.upper:g} px on all {self.nfib} fibers{ex}"
         nvar = sum(1 for i in self.fibers if self.varies_with_wavelength(i))
         nk = sum(len(k) for k in self.fibers.values())
         return (f"{len(self.fibers)} of {self.nfib} fibers with their own aperture "
-                f"({nvar} varying with wavelength, {nk} knots); others {self.lower:g}..{self.upper:g} px")
+                f"({nvar} varying with wavelength, {nk} knots); others {self.lower:g}..{self.upper:g} px{ex}")
 
 
 def _isnum(s: str) -> bool:

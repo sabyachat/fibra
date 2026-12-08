@@ -703,6 +703,7 @@ def extract_optimal(image: Image2D, coeffs: np.ndarray, *, fwhm: float = 3.0,
     nfib = len(coeffs)
     flux = np.zeros((nfib, nx))
     fvar = np.zeros((nfib, nx))
+    omask = np.zeros((nfib, nx), bool)
     for i in range(nfib):
         yc = cen_all[i]                                   # trace + centre offset
         y_low, y_high = yc + lo_all[i], yc + hi_all[i]
@@ -772,9 +773,10 @@ def extract_optimal(image: Image2D, coeffs: np.ndarray, *, fwhm: float = 3.0,
                 break
         flux[i] = fi
         fvar[i] = np.where(den > 0, 1.0 / np.where(den > 0, den, 1.0), 0.0)
+        omask[i] = den <= 0                     # no unmasked pixel (e.g. a chip gap)
 
     rss = RSS(flux=flux, var=fvar, fibermap=_check_map(fibermap, flux.shape[0]),
-              header=image.header.copy())
+              header=image.header.copy(), mask=omask if image.mask is not None else None)
     pdesc = (f"fwhm={fwhm}" if profile_model is None
              else f"profile={profile_model.get('kind', 'model')}")
     rss = rss.log(f"extract optimal {pdesc} clean={clean} "
@@ -873,6 +875,7 @@ def extract_joint(image: Image2D, coeffs: np.ndarray, *, fwhm: float = 3.0,
     gmax = max((p_[3] for p_ in pars if p_[2] > 0), default=0.0)
     span = int(min(40, np.ceil(max(4 * smax, 4 * gmax)))) + 1
     flux = np.zeros((nfib, nx)); fvar = np.zeros((nfib, nx))
+    jmask = np.zeros((nfib, nx), bool)
 
     for x in cols:
         cen = centres[order, x] + np.array([pars[k][1][x] for k in order])   # ascending spatial centres
@@ -905,6 +908,7 @@ def extract_joint(image: Image2D, coeffs: np.ndarray, *, fwhm: float = 3.0,
             W = wcol[rr]
             rhs[s] = np.sum(P * W * data[rr, x])
             ab[bw, s] = np.sum(P * P * W)             # diagonal
+        jmask[order, x] = ab[bw] <= 0                # no unmasked pixel (e.g. a chip gap)
         # Tikhonov ridge for a stable (non-noise-amplifying) inversion
         diag = ab[bw].copy(); diag[diag == 0] = 1.0
         ab[bw] = ab[bw] + ridge * diag
@@ -932,7 +936,8 @@ def extract_joint(image: Image2D, coeffs: np.ndarray, *, fwhm: float = 3.0,
         fvar[order, x] = v
 
     rss = RSS(flux=flux, var=fvar, fibermap=_check_map(fibermap, flux.shape[0]),
-              header=image.header.copy())
+              header=image.header.copy(),
+              mask=jmask if image.mask is not None else None)
     pdesc = (f"fwhm={fwhm}" if profile_model is None
              else f"profile={profile_model.get('kind', 'model')}")
     return rss.log(f"extract joint {pdesc} neighbours={neighbours} n_fiber={nfib}")

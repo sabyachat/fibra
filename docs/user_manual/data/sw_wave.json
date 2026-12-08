@@ -1,0 +1,139 @@
+{
+ "order": {
+  "1": {
+   "med": 0.4841,
+   "max": 0.5835,
+   "flagged": 0,
+   "ref": 0.5036
+  },
+  "2": {
+   "med": 0.2893,
+   "max": 0.3752,
+   "flagged": 0,
+   "ref": 0.2848
+  },
+  "3": {
+   "med": 0.2387,
+   "max": 0.3249,
+   "flagged": 0,
+   "ref": 0.23
+  },
+  "4": {
+   "med": 0.178,
+   "max": 0.2688,
+   "flagged": 0,
+   "ref": 0.1769
+  },
+  "5": {
+   "med": 0.1775,
+   "max": 0.2656,
+   "flagged": 0,
+   "ref": 0.1769
+  },
+  "6": {
+   "med": 0.0,
+   "max": 0.403,
+   "flagged": 0,
+   "ref": 0.403
+  },
+  "7": {
+   "med": 0.1709,
+   "max": 0.2513,
+   "flagged": 0,
+   "ref": 0.1769
+  }
+ },
+ "kind": {
+  "chebyshev 3": {
+   "med": 0.2387,
+   "max": 0.3249,
+   "flagged": 0,
+   "ref": 0.23
+  },
+  "spline3 3": {
+   "med": 0.0,
+   "max": 0.2019,
+   "flagged": 0,
+   "ref": 0.2019
+  },
+  "spline3 5": {
+   "med": 0.0,
+   "max": 0.2735,
+   "flagged": 0,
+   "ref": 0.2019
+  }
+ },
+ "ident": {
+  "rascal": {
+   "med": 0.2387,
+   "max": 0.3249,
+   "flagged": 0,
+   "ref": 0.23
+  },
+  "spacing": {
+   "med": 0.0,
+   "max": 0.403,
+   "flagged": 0,
+   "ref": 0.403
+  }
+ },
+ "reid": {
+  "refit traced": {
+   "med": 0.2387,
+   "max": 0.3249,
+   "flagged": 0,
+   "ref": 0.23
+  },
+  "shift traced": {
+   "med": 0.0,
+   "max": 0.23,
+   "flagged": 0,
+   "ref": 0.23
+  },
+  "refit direct": {
+   "med": 0.2223,
+   "max": 0.3406,
+   "flagged": 0,
+   "ref": 0.23
+  }
+ },
+ "resample": {
+  "flux-conserving": {
+   "line": 701.0,
+   "noise": 0.6445,
+   "dw": 0.4674,
+   "n": 1986,
+   "line_rel": 1.0
+  },
+  "linear": {
+   "line": 704.9,
+   "noise": 0.6463,
+   "dw": 0.4674,
+   "n": 1986,
+   "line_rel": 1.0055
+  },
+  "spline3": {
+   "line": 692.8,
+   "noise": 0.7376,
+   "dw": 0.4674,
+   "n": 1986,
+   "line_rel": 0.9882
+  },
+  "sinc": {
+   "line": 693.1,
+   "noise": 0.759,
+   "dw": 0.4674,
+   "n": 1986,
+   "line_rel": 0.9887
+  }
+ },
+ "delivered": {
+  "kind": "legendre",
+  "order": 3,
+  "identify": "rascal",
+  "mode": "refit",
+  "cdelt": 0.485,
+  "wmin": 6550.0,
+  "wmax": 7520.0
+ }
+}

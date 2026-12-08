@@ -92,6 +92,73 @@ def subtract_overscan(data: np.ndarray, region: Optional[Sequence[int]],
     return out
 
 
+def binning_of(header, keyword="CCDSUM", axis=1) -> int:
+    """On-chip binning along the raw frame's ``axis`` (1 = columns / x, 0 =
+    rows / y) from a header card such as CCDSUM = '2 2' (x first); 1 when
+    absent or unreadable."""
+    try:
+        v = str(header.get(keyword, "") or "").replace(",", " ").split()
+        if len(v) >= 2:
+            return max(1, int(float(v[0] if axis == 1 else v[1])))
+        if len(v) == 1:
+            return max(1, int(float(v[0])))
+    except (TypeError, ValueError):
+        pass
+    return 1
+
+
+def detect_gaps(data: np.ndarray, axis: int = 1, frac: float = 0.9, min_width: int = 2):
+    """Chip gaps of a mosaicked raw frame: runs of at least ``min_width``
+    columns (``axis`` 1; rows for 0) where more than ``frac`` of the pixels are
+    exactly zero or not finite. Returns [[lo, hi], ...] inclusive."""
+    d = np.asarray(data)
+    empty = (~np.isfinite(d)) | (d == 0)
+    f = empty.mean(axis=0 if axis == 1 else 1)
+    gap = f > frac
+    runs, j, n = [], 0, gap.size
+    while j < n:
+        if gap[j]:
+            i = j
+            while j + 1 < n and gap[j + 1]:
+                j += 1
+            if j - i + 1 >= min_width:
+                runs.append([i, j])
+        j += 1
+    return runs
+
+
+def gap_mask(shape, gaps, *, axis=1, pad=0, binning=1, offset=0, raw=None):
+    """Boolean (ny, nx) mask of the chip-gap columns (``axis`` 1) or rows
+    (``axis`` 0) of a processed frame. ``gaps``: [[lo, hi], ...] inclusive in
+    unbinned raw-frame pixels (divided by ``binning``, shifted by the trim
+    ``offset``), or 'auto' to find them in ``raw`` (the trimmed raw frame,
+    :func:`detect_gaps`). ``pad`` widens every gap by that many pixels on each
+    side. Returns (mask, ranges) with ranges in processed-frame pixels."""
+    m = np.zeros(shape, bool)
+    n = shape[1] if axis == 1 else shape[0]
+    if isinstance(gaps, str):
+        if gaps.strip().lower() != "auto":
+            raise ValueError(f"chip_gaps {gaps!r}: a list of [lo, hi] or 'auto'")
+        rng = detect_gaps(raw, axis=axis) if raw is not None else []
+    else:
+        rng = []
+        for g in (gaps or []):
+            lo, hi = float(g[0]), float(g[1])
+            rng.append([int(np.floor(lo / binning)) - int(offset),
+                        int(np.ceil((hi + 1) / binning)) - 1 - int(offset)])
+    out = []
+    for lo, hi in rng:
+        lo, hi = max(0, lo - int(pad)), min(n - 1, hi + int(pad))
+        if hi < lo:
+            continue
+        if axis == 1:
+            m[:, lo:hi + 1] = True
+        else:
+            m[lo:hi + 1, :] = True
+        out.append([lo, hi])
+    return m, out
+
+
 def frame_gain(image, gain: float) -> float:
     """Gain (e-/ADU) that converts THIS frame's values to electrons: 1.0 once
     detproc has applied the gain (``BUNIT = 'electron'``), the instrument gain
@@ -122,7 +189,9 @@ def process_detector(image: Image2D, *, gain: float, read_noise: float,
                      dark_exptime: Optional[float] = None,
                      bpm: Optional[np.ndarray] = None,
                      apply_gain: bool = True,
-                     orient: str = "none") -> Image2D:
+                     orient: str = "none",
+                     chip_gaps=None, chip_gap_axis: int = 1, chip_gap_pad: int = 0,
+                     binning_keyword: str = "CCDSUM") -> Image2D:
     """Run detector pre-processing and originate the variance + mask.
 
     Returns an :class:`Image2D` in **electrons** (if ``apply_gain``) with a
@@ -130,6 +199,9 @@ def process_detector(image: Image2D, *, gain: float, read_noise: float,
     the final frame into the pipeline's canonical layout (dispersion along
     columns, fibers along rows); overscan/trim/bias/dark act in native detector
     coordinates first, so those regions are always given in raw-frame terms.
+    ``chip_gaps`` ([[lo, hi], ...] in unbinned raw-frame pixels along
+    ``chip_gap_axis``, or 'auto') are masked, widened by ``chip_gap_pad``
+    pixels, before the reorientation (:func:`gap_mask`).
     """
     data = subtract_overscan(image.data, overscan_region, overscan_axis)
 
@@ -166,6 +238,18 @@ def process_detector(image: Image2D, *, gain: float, read_noise: float,
         if trim_region is not None:
             bpm = bpm[_as_slice(trim_region)]
         mask |= bpm
+    gap_ranges = []
+    if chip_gaps:
+        raw = np.asarray(image.data)
+        off = 0
+        if trim_region is not None:
+            raw = raw[_as_slice(trim_region)]
+            off = int(trim_region[2] if int(chip_gap_axis) == 1 else trim_region[0])
+        gm, gap_ranges = gap_mask(data.shape, chip_gaps, axis=int(chip_gap_axis),
+                                  pad=int(chip_gap_pad), offset=off, raw=raw,
+                                  binning=binning_of(image.header, binning_keyword,
+                                                     int(chip_gap_axis)))
+        mask |= gm
     bad = ~np.isfinite(data)
     mask |= bad
     data = np.where(bad, 0.0, data)
@@ -185,6 +269,12 @@ def process_detector(image: Image2D, *, gain: float, read_noise: float,
                               "variance model: max(signal,0)/g + read_noise^2")
     if oriented:
         out.header["FIBRORNT"] = (str(orient), "detector reorientation applied by detproc")
+    if gap_ranges:
+        out.header["CHIPGAPS"] = (";".join(f"{a}-{b}" for a, b in gap_ranges)[:60],
+                                  "chip-gap pixels masked (raw axis, trimmed)")
+        out = out.log(f"chip gaps masked ({'auto' if isinstance(chip_gaps, str) else 'instrument'}"
+                      f", pad {int(chip_gap_pad)}): "
+                      + ", ".join(f"{a}-{b}" for a, b in gap_ranges))
     return out.log(f"detproc overscan={overscan_region is not None} "
                    f"bias={bias is not None} dark={dark is not None} "
                    f"gain={apply_gain} orient={orient if oriented else 'none'} "

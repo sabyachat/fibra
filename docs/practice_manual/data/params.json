@@ -1,0 +1,1513 @@
+[
+ {
+  "section": "paths",
+  "doc": "file locations",
+  "params": [
+   {
+    "key": "input_dir",
+    "default": ".",
+    "desc": "folder scanned for *.fits raw frames"
+   },
+   {
+    "key": "output_dir",
+    "default": "./product",
+    "desc": "all products written here (auto-created)"
+   },
+   {
+    "key": "fibermap",
+    "default": "",
+    "desc": "fiber map CSV (trace, sky_x, sky_y [, is_sky, illum_correction_factor, zone_coord]); blank -> instrument default"
+   },
+   {
+    "key": "manifest",
+    "default": "",
+    "desc": "frame-typing manifest written by `fibra setup` (optional; lets run auto-find arc/std)"
+   },
+   {
+    "key": "arc",
+    "default": "",
+    "desc": "PRE-EXTRACTED arc RSS for wavecal (blank -> --arc; a raw arc in the manifest is auto-routed to wavecal.arc_raw and extracted with the science trace instead)"
+   }
+  ]
+ },
+ {
+  "section": "detproc",
+  "doc": "detector pre-processing (overscan/bias/dark/gain/BPM); ORIGINATES variance",
+  "params": [
+   {
+    "key": "overscan_region",
+    "default": null,
+    "desc": "[y0,y1,x0,x1] overscan region (end-exclusive); null = skip overscan"
+   },
+   {
+    "key": "overscan_axis",
+    "default": 1,
+    "desc": "1 = overscan columns -> per-row level | 0 = rows -> per-column"
+   },
+   {
+    "key": "trim_region",
+    "default": null,
+    "desc": "[y0,y1,x0,x1] science region to keep after overscan; null = keep all"
+   },
+   {
+    "key": "bias_path",
+    "default": "",
+    "desc": "master bias frame to subtract; blank = none"
+   },
+   {
+    "key": "dark_path",
+    "default": "",
+    "desc": "master dark frame to subtract; blank = none"
+   },
+   {
+    "key": "dark_exptime",
+    "default": 0.0,
+    "desc": "dark exposure time for scaling; 0 = no scaling"
+   },
+   {
+    "key": "bpm_path",
+    "default": "",
+    "desc": "bad-pixel mask (nonzero = bad); blank = none"
+   },
+   {
+    "key": "apply_gain",
+    "default": true,
+    "desc": "convert ADU -> electrons (recommended; variance assumes electrons)"
+   },
+   {
+    "key": "orient",
+    "default": "none",
+    "desc": "reorient raw frames into the pipeline's canonical layout (dispersion along columns/x, fibers along rows/y). Use for instruments whose detector is transposed or flipped: none | transpose | flipx | flipy | rot90 | rot180 | rot270 (combine left-to-right with '+', e.g. 'transpose+flipx'). Applied after overscan/trim/bias/dark, which stay in native detector coordinates"
+   },
+   {
+    "key": "chip_gaps",
+    "default": "",
+    "desc": "chip gaps of a mosaic detector, masked in the raw frame and carried through extraction, wavelength calibration (moved with each fiber's wavelength solution), flat normalisation, sky subtraction, sensitivity, telluric continuum and cube resampling: blank = the instrument description (chip_gaps) | none | auto = runs of zero-filled columns of a mosaicked frame | 'lo-hi,lo-hi' = unbinned raw-frame pixels along the instrument's chip_gap_axis (divided by the binning from CCDSUM)"
+   },
+   {
+    "key": "chip_gap_pad",
+    "default": -1,
+    "desc": "pixels added on each side of every chip gap (the gap edges are not clean); -1 = the instrument description (chip_gap_pad)"
+   }
+  ]
+ },
+ {
+  "section": "cosrem",
+  "doc": "cosmic-ray rejection; refines the mask (var originated upstream if detproc ran)",
+  "params": [
+   {
+    "key": "method",
+    "default": "lacosmic",
+    "desc": "lacosmic = single-frame Laplacian | temporal = MAD across repeats"
+   },
+   {
+    "key": "sigclip",
+    "default": 5.0,
+    "desc": "detection threshold (robust sigma). lower=more aggressive, raise=safer"
+   },
+   {
+    "key": "fiber_width",
+    "default": 3,
+    "desc": "rows of the fiber-aware background median (px); ~fiber FWHM"
+   },
+   {
+    "key": "contrast",
+    "default": 3.0,
+    "desc": "Laplacian / fine-structure (M3 - M7(M3)) limit; raise to protect sharp line cores"
+   },
+   {
+    "key": "sigma_high",
+    "default": 3.5,
+    "desc": "upper clip for temporal mode ONLY (ignored by lacosmic)"
+   },
+   {
+    "key": "grow",
+    "default": 2,
+    "desc": "mask dilation iterations around each hit; 0 = hit pixel only"
+   },
+   {
+    "key": "object_frames",
+    "default": [],
+    "desc": "temporal mode ONLY: object frames to median-stack (>=3, same field, aligned); blank -> all science frames"
+   }
+  ]
+ },
+ {
+  "section": "traceflex",
+  "doc": "trace flexure before extraction: offset of the traces from the flat, measured on the sky lines, and the decision to correct it; profile-width check",
+  "params": [
+   {
+    "key": "enable",
+    "default": true,
+    "desc": "measure the trace flexure of every on-sky frame before extraction: the offset of the traces from the flat traces, from the sky emission lines, with the profile model of the flat; frames without sky lines are passed on unchanged"
+   },
+   {
+    "key": "apply",
+    "default": "ask",
+    "desc": "correct the measured offset? ask = report the offset and the cross-talk expected at that offset (from the flat model) and ask (without a terminal: as auto) | auto = correct when the expected change exceeds threshold | yes = always | no = measure and report only. The correction moves the science traces used by extract (the image is not resampled); offset, expected cross-talk and decision go into the header (TRREG*), the provenance and the QA"
+   },
+   {
+    "key": "threshold",
+    "default": 0.005,
+    "desc": "auto: correct when the measured offset changes the light found in a neighbour, or the fiber's own flux, by more than this fraction (computed from the flat model)"
+   },
+   {
+    "key": "nlines",
+    "default": 10,
+    "desc": "number of the brightest sky lines used to measure the trace offset and the profile widths"
+   },
+   {
+    "key": "width_tolerance",
+    "default": 0.01,
+    "desc": "profile width (defocus) is not modelled: the width per fiber is measured from the same sky-line fits against the flat, and fibers whose width change has an effect on the flux or the cross-talk above this fraction (computed from the flat model) are flagged. Mitigation per fiber in the aperture table (extract.aperture_file): a row 'fiber, exclude' masks the fiber, or a small half-width shrinks its aperture"
+   },
+   {
+    "key": "ncuts",
+    "default": 3,
+    "desc": "cuts of the flat used for the profile model when the extraction is boxcar or optimal (joint_glprofile_light.npz, a Legendre order of at most 2 along the dispersion); a joint extraction shares its own model (extract.joint_ncuts cuts). Fewer cuts build the model faster; the offset needs only the profile near the sky lines"
+   }
+  ]
+ },
+ {
+  "section": "extract",
+  "doc": "trace + extraction to an RSS; PROPAGATES variance",
+  "params": [
+   {
+    "key": "method",
+    "default": "boxcar",
+    "desc": "boxcar | optimal (Horne profile-weighted) | joint (cross-talk deconvolving; Gaussian + Lorentzian profiles of SMI Paper II, see extract.joint_*)"
+   },
+   {
+    "key": "lower",
+    "default": -5.0,
+    "desc": "lower aperture edge offset from trace centre (px, negative)"
+   },
+   {
+    "key": "upper",
+    "default": 5.0,
+    "desc": "upper aperture edge offset (px, positive). upper-lower ~ profile width"
+   },
+   {
+    "key": "trace_order",
+    "default": 3,
+    "desc": "polynomial order of the trace vs dispersion; raise for curved traces"
+   },
+   {
+    "key": "nsum",
+    "default": 5,
+    "desc": "dispersion columns SUMMED to build the cross-dispersion profile (same window at the reference column and while tracking); raise for faint flats"
+   },
+   {
+    "key": "trace_source",
+    "default": "science",
+    "desc": "science = trace each frame from its own continuum | flat = trace once from a flat and reuse it (recommended; the arc reuses this trace too)"
+   },
+   {
+    "key": "trace_flat",
+    "default": "",
+    "desc": "continuum flat to trace from when trace_source = flat (arcs and faint frames borrow this trace)"
+   },
+   {
+    "key": "ref_column",
+    "default": null,
+    "desc": "dispersion column where fibers are first detected (blank = image centre); move it off a bad/saturated column"
+   },
+   {
+    "key": "y_shift",
+    "default": 0.0,
+    "desc": "spatial offset in pixels applied to every aperture centre; nudge the trace up (+) or down (-)"
+   },
+   {
+    "key": "clip_neighbours",
+    "default": true,
+    "desc": "clip apertures at neighbour midpoint to limit cross-talk; OFF (default) = Tier-0 fixed +/- aperture"
+   },
+   {
+    "key": "fwhm",
+    "default": 3.0,
+    "desc": "fiber profile FWHM (px) for optimal/joint extraction"
+   },
+   {
+    "key": "neighbours",
+    "default": 3,
+    "desc": "joint (joint_model legacy): number of adjacent fibers coupled on each side; couplings beyond are left out of the normal matrix, and the SMI Lorentzian wing reaches the third neighbour, so 3 (default) for SMI data"
+   },
+   {
+    "key": "trace_function",
+    "default": "polynomial",
+    "desc": "polynomial | legendre | chebyshev (trace fit basis; legendre/chebyshev are better conditioned for curved traces)"
+   },
+   {
+    "key": "trace_niterate",
+    "default": 0,
+    "desc": "sigma-clip iterations on the per-fiber trace fit (0 = no rejection)"
+   },
+   {
+    "key": "trace_low_reject",
+    "default": 3.0,
+    "desc": "low-side sigma for trace-fit rejection (used when trace_niterate > 0)"
+   },
+   {
+    "key": "trace_high_reject",
+    "default": 3.0,
+    "desc": "high-side sigma for trace-fit rejection (used when trace_niterate > 0)"
+   },
+   {
+    "key": "n_fibers_target",
+    "default": 0,
+    "desc": "pin the detected fiber count to this many (keep the brightest N at the reference column); 0 = use however many find_peaks returns"
+   },
+   {
+    "key": "y_low",
+    "default": 0,
+    "desc": "lowest spatial (cross-dispersion) row find_peaks is allowed to search; 0 = whole column. No fiber is detected below this row, so fiber-free bottom edges are ignored"
+   },
+   {
+    "key": "y_high",
+    "default": 0,
+    "desc": "highest spatial (cross-dispersion) row find_peaks is allowed to search; 0 = whole column. No fiber is detected above this row, so fiber-free top edges are ignored"
+   },
+   {
+    "key": "trace_step",
+    "default": 0,
+    "desc": "spacing in pixels between the dispersion columns where fibers are re-detected while tracking; smaller = more detection columns (more robust, slower). 0 = auto (n_steps evenly-spaced columns)"
+   },
+   {
+    "key": "peak_prominence",
+    "default": 0.0,
+    "desc": "scipy find_peaks: minimum prominence on the summed column (counts) -- how far a peak must stand out from the baseline; the primary fiber-vs-noise selector. 0 = off"
+   },
+   {
+    "key": "peak_distance",
+    "default": 0.0,
+    "desc": "scipy find_peaks: minimum distance (separation) between fibers (pixels); 0 = off"
+   },
+   {
+    "key": "match_radius",
+    "default": 8.0,
+    "desc": "identity/spurious gate while tracking: a detected peak more than this many pixels from every known fiber is ignored (px). Larger tolerates more curvature/jitter; smaller rejects blends and cosmics more aggressively"
+   },
+   {
+    "key": "background",
+    "default": "none",
+    "desc": "none | fit (apall in-aperture background: a polynomial under each aperture from the b_sample rows) | surface (a global 2D scattered-light background built from anchors picked in the fiber gaps at several wavelengths and interpolated across the frame -- better on a densely packed slit, where the gaps are too narrow for a per-aperture fit). boxcar only"
+   },
+   {
+    "key": "b_sample",
+    "default": "-12:-8,8:12",
+    "desc": "background row windows as offsets from the trace centre, e.g. -12:-8,8:12 (place them in the fiber gaps)"
+   },
+   {
+    "key": "b_order",
+    "default": 1,
+    "desc": "polynomial order of the in-aperture background across the sampled rows (0 = constant, 1 = linear)"
+   },
+   {
+    "key": "b_function",
+    "default": "chebyshev",
+    "desc": "polynomial family for the in-aperture background fit: chebyshev (default) | legendre | polynomial (plain power series). They are equivalent in exact arithmetic, but the orthogonal families are far better conditioned once the order rises or the sample windows sit asymmetrically about the trace -- exactly when a power series starts to swing between the windows (condition number 3 vs 4277 for order 3 on -12:-8,8:12)"
+   },
+   {
+    "key": "bg2d_ncol",
+    "default": 5,
+    "desc": "how many dispersion columns the 2D background is sampled at (5-7 is usually enough; scattered light varies slowly with wavelength)"
+   },
+   {
+    "key": "bg2d_nsum",
+    "default": 11,
+    "desc": "columns median-combined at each sampled wavelength, so the slit profile is not photon-noise limited"
+   },
+   {
+    "key": "bg2d_snap",
+    "default": 10,
+    "desc": "half-width (px) of the snap-to-local-minimum window when an anchor is picked: a click lands near a gap, not in it, so snapping puts the anchor on the actual inter-fiber floor"
+   },
+   {
+    "key": "bg2d_nauto",
+    "default": 24,
+    "desc": "how many anchors the auto-seed spreads along the slit; it favours the deepest minima but forces coverage so no stretch is left unanchored"
+   },
+   {
+    "key": "bg2d_slit_method",
+    "default": "spline3",
+    "desc": "curve fitted through one column's anchors along the slit: spline3 (follows structure between widely spaced anchors) | chebyshev | legendre | polynomial | linear (steadier when the anchors are sparse or noisy)"
+   },
+   {
+    "key": "bg2d_slit_order",
+    "default": 4,
+    "desc": "order of the polynomial slit fits; ignored by spline3 and linear"
+   },
+   {
+    "key": "bg2d_anchors",
+    "default": "",
+    "desc": "the picked anchors themselves, 'col:y1,y2,...;col:y1,...'. Written by the background surface window; edit by hand only if you know the row numbers"
+   },
+   {
+    "key": "b_niterate",
+    "default": 0,
+    "desc": "sigma-clip iterations on the background fit (0 = no rejection)"
+   },
+   {
+    "key": "b_low_reject",
+    "default": 3.0,
+    "desc": "low-side sigma for background-fit rejection (used when b_niterate > 0)"
+   },
+   {
+    "key": "b_high_reject",
+    "default": 3.0,
+    "desc": "high-side sigma for background-fit rejection (used when b_niterate > 0)"
+   },
+   {
+    "key": "clean",
+    "default": false,
+    "desc": "optimal only: reject deviant profile pixels (Horne cleaning) above usigma / below lsigma and re-extract"
+   },
+   {
+    "key": "lsigma",
+    "default": 4.0,
+    "desc": "clean low-side rejection sigma (optimal, when clean = True)"
+   },
+   {
+    "key": "usigma",
+    "default": 4.0,
+    "desc": "clean high-side rejection sigma (optimal, when clean = True)"
+   },
+   {
+    "key": "saturation",
+    "default": 0.0,
+    "desc": "mask pixels at or above this level out of the sum (0 = off); boxcar and optimal"
+   },
+   {
+    "key": "aperture_file",
+    "default": "",
+    "desc": "per-fiber aperture table (CSV: fiber, col or -1, centre offset, lower, upper; or fiber, col, centre, half). Written by the extract tuner as apertures.csv; blank = lower/upper on every fiber"
+   },
+   {
+    "key": "aploss_correct",
+    "default": false,
+    "desc": "divide every boxcar-extracted spectrum (science, standard, flat, arc) by the fraction of the fiber's light its aperture enclosed, per fiber and column from the apertures actually used; cross-talk is removed before the division"
+   },
+   {
+    "key": "aploss_profile",
+    "default": "",
+    "desc": "profile for the aperture-loss correction: a pinhole exposure (FITS) or saved pinhole model (.npz), the flat fits of the contamination map (contamination_fits.npz), or 'flat' to fit the trace flat (after the extraction's background); blank = crosstalk.pinhole or its cached model, otherwise 'flat'"
+   },
+   {
+    "key": "aploss_ee",
+    "default": 0.98,
+    "desc": "enclosed-energy fraction of the pinhole profile taken as the fiber's total light (0.98 = the central 98%)"
+   },
+   {
+    "key": "aploss_wavelength",
+    "default": "auto",
+    "desc": "auto = per-wavelength fractions only for fibers whose aperture varies with wavelength (one value otherwise) | always | never"
+   },
+   {
+    "key": "profile",
+    "default": "gaussian",
+    "desc": "cross-dispersion profile of the optimal method and the legacy joint: gaussian = one Gaussian of FWHM extract.fwhm for every fiber | flat = each fiber's Gaussian core (width and centre per column) fitted on the trace flat | flat+wings = that core plus the Lorentzian wing of the instrument description (wing_fl, wing_gamma; SMI Paper II: f_l 0.03, gamma 13 rows for SMI-300), overridable with extract.wing_fl / extract.wing_gamma; never measured on a pinhole"
+   },
+   {
+    "key": "flat_background",
+    "default": true,
+    "desc": "subtract from the flat the same background as from the science (extract.background with its b_* / bg2d_* settings), so both are measured on one baseline; false = extract the flat without background subtraction"
+   },
+   {
+    "key": "joint_model",
+    "default": "gl",
+    "desc": "gl = Gaussian core + Lorentzian wing per trace (SMI Paper II), cores calibrated on the trace flat, all traces of a group solved together per column | legacy = the 0.2.6 joint (Gaussian of extract.fwhm or extract.profile, +-extract.neighbours)"
+   },
+   {
+    "key": "joint_wings",
+    "default": "auto",
+    "desc": "auto = flat | flat = from the flat itself: a forward model of the whole slit at every cut (Paper II Eq. 1 for every trace -- core, Lorentzian wing, scattered-light halo -- and one constant), so the wings' summed pedestal is modelled across the slit, with its fall-off at the slit ends, gaps and dead fibres, instead of being absorbed by a background| fixed = the wing of the instrument description (extract.wing_fl, extract.wing_gamma) | none = Gaussian only"
+   },
+   {
+    "key": "joint_slit_order",
+    "default": 2,
+    "desc": "wings flat: Legendre order of the wing peak ratio f_l and of log gamma along the slit, per cut (smoothed along the dispersion afterwards)"
+   },
+   {
+    "key": "joint_halo",
+    "default": true,
+    "desc": "wings flat: include the scattered-light halo of Paper II (a Moffat per trace, sharing the trace's amplitude) in the whole-slit model"
+   },
+   {
+    "key": "joint_halo_q",
+    "default": 0.53,
+    "desc": "wings flat: power-law index of the halo Moffat (Paper II: 0.53)"
+   },
+   {
+    "key": "joint_core",
+    "default": "auto",
+    "desc": "wings flat: core of every trace's profile. gaussian = exp(-y^2/2 sigma^2) as in SMI Paper II | disc = flat-topped: the chord profile of the uniformly lit fibre face (a disc of radius r_d, along the slit) convolved with a Gaussian of width sigma (per trace); a Gaussian core fitted to a flat-topped profile leaves the shoulders to the wing and drives f_l toward zero | auto = both fitted at the middle cut of the flat, disc when it lowers the residual rms by more than 20%"
+   },
+   {
+    "key": "wing_fl",
+    "default": 0.0,
+    "desc": "Lorentzian wing of the trace profile, peak as a fraction of the core peak (SMI Paper II f_l = eta / (1 - eta)), for profile flat+wings and the joint fit's fixed wings; 0 = the instrument description (SMI: 0.03)"
+   },
+   {
+    "key": "wing_gamma",
+    "default": 0.0,
+    "desc": "Lorentzian wing half width at half maximum (rows), for profile flat+wings and the joint fit's fixed wings; 0 = the instrument description (SMI-300: 13; SMI-200: set 11)"
+   },
+   {
+    "key": "joint_segment",
+    "default": 16,
+    "desc": "traces per group: the calibration fits each group as a comb, and the extraction solves each group with enough neighbours on either side to cover the wing reach (Paper II: 16)"
+   },
+   {
+    "key": "joint_ncuts",
+    "default": 9,
+    "desc": "cross-cuts of the flat used to calibrate the gl profile (width and centre per trace, smoothed along the dispersion)"
+   },
+   {
+    "key": "joint_cut_half",
+    "default": 10,
+    "desc": "columns either side of each calibration cut, median-combined"
+   },
+   {
+    "key": "joint_order",
+    "default": 3,
+    "desc": "Legendre order of the gl profile parameters along the dispersion"
+   },
+   {
+    "key": "joint_reach",
+    "default": 0.0,
+    "desc": "extent of each gl profile (rows); the extracted flux is the trace's light within +- this distance. 0 = where the profile falls below extract.joint_wing_floor of the core peak (capped at 80 rows)"
+   },
+   {
+    "key": "joint_wing_floor",
+    "default": 0.002,
+    "desc": "automatic reach: the profile level, as a fraction of the core peak, at which the reach is set"
+   },
+   {
+    "key": "joint_background",
+    "default": "gaps",
+    "desc": "gaps = a smooth 2D background measured on the trace-free rows (slit gaps, slit ends) from the residual of the traces model, so the wing light in the gaps is not taken for background | surface = subtract the extract.background surface (bg2d_anchors) first | none = no background | constant = a constant per group in the solve, as in the Paper II comb fit (in a packed comb it trades off with a common offset of the amplitudes; only for groups with gaps) | linear = constant plus slope per group (same caveat) | quadratic = up to curvature per group (same caveat)"
+   },
+   {
+    "key": "joint_bg_iter",
+    "default": 2,
+    "desc": "background gaps: solve / measure refinements"
+   },
+   {
+    "key": "joint_shift",
+    "default": "none",
+    "desc": "none = use the traces as given | frame = fit one rigid offset of all traces against the frame before the solve (trace flexure between the flat and the science, Paper II Appendix B)"
+   },
+   {
+    "key": "joint_shift_range",
+    "default": 4.0,
+    "desc": "shift frame: search range in rows"
+   },
+   {
+    "key": "joint_clip",
+    "default": 0.0,
+    "desc": "gl joint: reject pixels more than this many sigma from the model and solve again (0 = off; cosmic rays are normally masked by cosrem)"
+   }
+  ]
+ },
+ {
+  "section": "wavecal",
+  "doc": "wavelength solution (needs --arc and linelist); REBINS variance",
+  "params": [
+   {
+    "key": "linelist",
+    "default": "",
+    "desc": "arc list: wavelength [intensity] per row. REQUIRED (blank -> stage skipped)"
+   },
+   {
+    "key": "arc_raw",
+    "default": "",
+    "desc": "raw 2-D arc frame, BOXCAR-extracted with the science/flat trace; blank -> use paths.arc (already-extracted RSS)"
+   },
+   {
+    "key": "identify_method",
+    "default": "rascal",
+    "desc": "line identification: rascal = Hough seed + polynomial RANSAC (most lines, no zero-point guess) | spacing = lighter spacing-vote"
+   },
+   {
+    "key": "kind",
+    "default": "legendre",
+    "desc": "legendre | chebyshev | poly | spline3 (form of w(pixel))"
+   },
+   {
+    "key": "order",
+    "default": 3,
+    "desc": "fit order / spline knots; keep well below #identified lines"
+   },
+   {
+    "key": "cdelt",
+    "default": 0.5,
+    "desc": "APPROXIMATE dispersion (A/px) seed for autoidentify (need not be exact)"
+   },
+   {
+    "key": "cdsearch",
+    "default": 0.1,
+    "desc": "+/- search range (A/px) around cdelt; widen if cdelt uncertain"
+   },
+   {
+    "key": "cddir",
+    "default": 0,
+    "desc": "dispersion direction for Auto-ID and the template overlay: 0 = try both, +1 = wavelength increases with pixel, -1 = decreases"
+   },
+   {
+    "key": "min_snr",
+    "default": 5.0,
+    "desc": "min arc-line S/N; lower to use fainter lines. Also the acceptance threshold when lines are re-found in every other fiber: a line counts only if it stands this many times above that fiber's own noise, so a dead or unlit fiber is flagged instead of being fitted to noise. Faint fibers (low throughput) then solve with fewer lines and are listed in the wavecal warning; lower this (e.g. 3) to keep more of their lines at the cost of noisier centroids"
+   },
+   {
+    "key": "fwhm",
+    "default": 4.0,
+    "desc": "expected arc-line FWHM (px); sets min peak separation"
+   },
+   {
+    "key": "ref_ap",
+    "default": -1,
+    "desc": "reference aperture (fiber row index) whose arc solution seeds reidentification of all other fibers; -1 = auto (middle fiber). Set to a bright, clean fiber if the middle one is poor"
+   },
+   {
+    "key": "identify_lines",
+    "default": "",
+    "desc": "path to a user identify file (two columns: pixel  wavelength, written automatically when you Accept in the interactive Identify window). When set and the file exists, the batch wavecal fits the reference solution from EXACTLY these user-identified lines and runs no automatic identification; reidentify propagates only them. Clear the field to return to Auto-ID"
+   },
+   {
+    "key": "reidentify_mode",
+    "default": "refit",
+    "desc": "refit = per-fiber re-fit (best) | shift = rigid shifted reference"
+   },
+   {
+    "key": "reidentify_window",
+    "default": 5,
+    "desc": "recentring window (px) used to refine each line per fiber"
+   },
+   {
+    "key": "reidentify_max_shift",
+    "default": 60,
+    "desc": "max cross-correlation shift (px) searched between adjacent fibers"
+   },
+   {
+    "key": "reidentify_nlost",
+    "default": -1,
+    "desc": "allowed lost lines per fiber before it is flagged; -1 = auto"
+   },
+   {
+    "key": "reidentify_trace",
+    "default": true,
+    "desc": "true = step outward fiber-to-fiber (IRAF-like) | false = reference every fiber directly"
+   },
+   {
+    "key": "flux_conserve",
+    "default": true,
+    "desc": "true = flux-conserving rebin (spectrophotometry) | false = interpolate"
+   },
+   {
+    "key": "interp",
+    "default": "linear",
+    "desc": "linear | poly3 | poly5 | spline3 | sinc (used ONLY when flux_conserve: false)"
+   },
+   {
+    "key": "output_sampling",
+    "default": "linear",
+    "desc": "output grid: linear | log | native (native = keep pixels, store wavelength map, no resample)"
+   },
+   {
+    "key": "output_w1",
+    "default": 0.0,
+    "desc": "output start wavelength (A); 0 = auto from the solutions"
+   },
+   {
+    "key": "output_w2",
+    "default": 0.0,
+    "desc": "output end wavelength (A); 0 = auto"
+   },
+   {
+    "key": "output_dw",
+    "default": 0.0,
+    "desc": "output dispersion (A/pixel); 0 = auto"
+   },
+   {
+    "key": "output_nw",
+    "default": 0,
+    "desc": "output pixel count; 0 = auto"
+   },
+   {
+    "key": "nsinc",
+    "default": 21,
+    "desc": "sinc interpolation kernel half-width (used when interp = sinc)"
+   },
+   {
+    "key": "save_wave_ext",
+    "default": false,
+    "desc": "also write <frame>_wavemap.fits: every fiber's dispersion solution evaluated at every detector pixel (fibers x pixels, Angstrom), the native wavelengths before resampling"
+   },
+   {
+    "key": "save_arc",
+    "default": true,
+    "desc": "also write the ARC rectified onto the SAME wavelength grid as the science (<out>/arc_rss_wcal.fits), using the same solutions and the same dispcor settings. Combine and cube these exactly like the science and the arc cube's WAVE axis is the science cube's by construction -- which is how you verify the wavelength axis end to end and measure the per-spaxel LSF from arc lines"
+   },
+   {
+    "key": "wmin",
+    "default": 0.0,
+    "desc": "restrict linelist to wavelength >= wmin (A); 0 = unset"
+   },
+   {
+    "key": "wmax",
+    "default": 0.0,
+    "desc": "restrict linelist to wavelength <= wmax (A); 0 = unset"
+   }
+  ]
+ },
+ {
+  "section": "flexure",
+  "doc": "sky-line flexure zero-point check (post-wavecal)",
+  "params": [
+   {
+    "key": "enable",
+    "default": true,
+    "desc": "measure + remove the sky-line wavelength zero-point shift"
+   },
+   {
+    "key": "max_shift",
+    "default": 5.0,
+    "desc": "reject sky-line matches beyond this offset (A)"
+   },
+   {
+    "key": "search",
+    "default": 4.0,
+    "desc": "+/- window to locate each reference sky line (A)"
+   },
+   {
+    "key": "use_sky_only",
+    "default": true,
+    "desc": "measure flexure on sky fibers only (true) vs all fibers"
+   },
+   {
+    "key": "sky_lines",
+    "default": [],
+    "desc": "night-sky emission lines used as the flexure ruler, as a YAML list of wavelengths in Angstrom. Empty = a built-in bright optical set (5577, 5890, 6300, ...). Override for UV/NIR instruments or a custom sky-line set"
+   }
+  ]
+ },
+ {
+  "section": "flatnorm",
+  "doc": "flatfield step 1: normalise the FLAT frame per fiber (var /= fit^2)",
+  "params": [
+   {
+    "key": "target",
+    "default": "flat",
+    "desc": "flat = build a master flat (illumination-correct the flat frame FIRST, then normalise it) and DIVIDE the science by it (correct fiber flat-fielding; must run before wavecal). In this standard mode a frame recognised as a FLAT (manifest type, or the configured flat path) is never processed past flatfield | science = legacy self-normalise the science in place"
+   },
+   {
+    "key": "flat_path",
+    "default": "",
+    "desc": "raw 2-D flat frame used to build the master flat (extracted with the science trace); blank => use extract.trace_flat. Only used when target=flat."
+   },
+   {
+    "key": "method",
+    "default": "chebyshev",
+    "desc": "polynomial | chebyshev | legendre | cubicspline (continuum basis)"
+   },
+   {
+    "key": "order",
+    "default": 5,
+    "desc": "continuum order / spline knots; raise to follow structured lamps"
+   },
+   {
+    "key": "sigma",
+    "default": 3.0,
+    "desc": "MAD rejection threshold while fitting the continuum"
+   },
+   {
+    "key": "iters",
+    "default": 5,
+    "desc": "max sigma-clip iterations"
+   },
+   {
+    "key": "edge_cut",
+    "default": 100,
+    "desc": "pixels masked at EACH end before fitting (detector roll-off guard)"
+   },
+   {
+    "key": "apply_throughput",
+    "default": true,
+    "desc": "re-impose relative fiber throughput (max-of-means, ceiling 1.0)"
+   },
+   {
+    "key": "throughput_reference",
+    "default": "median",
+    "desc": "what the re-imposed per-fiber throughput profile is divided by. median (default) anchors on the typical fiber, so flat-fielding preserves the frame's count scale and no single hot fiber can shift every science count; max is the legacy ceiling-1.0 behaviour, which anchors on one (possibly outlying) fiber and multiplies every count by 1/median(profile) -- the reason flat-fielded frames came out uniformly brighter; mean is the arithmetic middle ground. Relative fiber-to-fiber correction is IDENTICAL in all three -- only the overall scale differs"
+   },
+   {
+    "key": "propagate_flat_var",
+    "default": true,
+    "desc": "when flat-fielding the science, also propagate the master flat's own variance term S^2*var_f/f^4 so edge fibers carry honest errors (part of the optional illumination noise fixes). false = legacy variance (science var / flat^2 only)"
+   }
+  ]
+ },
+ {
+  "section": "illum",
+  "doc": "flatfield step 2: illumination-correct the master flat (var /= factor^2)",
+  "params": [
+   {
+    "key": "source",
+    "default": "fibermap",
+    "desc": "fibermap = CSV column | flat = per-fiber flat mean | flat_sky = Tier-0 Flat/Sky ratio | none = OFF. Applied INSIDE the flat-field stage, to the extracted flat BEFORE it is normalised, so the throughput profile that normalise_flat re-imposes describes the true on-sky fiber response. A missing source/column is now a loud WARNING, not a silent skip"
+   },
+   {
+    "key": "csv_column",
+    "default": "illum_correction_factor",
+    "desc": "fiber-map column read when source: fibermap"
+   },
+   {
+    "key": "flat_path",
+    "default": "",
+    "desc": "flat RSS used when source: flat (per-fiber mean) or flat_sky (central-column throughput)"
+   },
+   {
+    "key": "sky_path",
+    "default": "",
+    "desc": "sky-emission RSS used when source: flat_sky (spatial profile at the brightest airglow line)"
+   },
+   {
+    "key": "model",
+    "default": "pointwise",
+    "desc": "pointwise = legacy per-fiber scalar divide | smooth = fit a factorised t = a_f * g(x) * V(slit,x) surface to the flat and divide by that. The smooth model averages the correction over thousands of pixels, removing the sigma_t/t noise that pointwise division injects into low-throughput edge fibers, while keeping the true gradient"
+   },
+   {
+    "key": "surface_order_fiber",
+    "default": 3,
+    "desc": "smooth model: Chebyshev order of the V surface across the slit (fiber direction)"
+   },
+   {
+    "key": "surface_order_wave",
+    "default": 3,
+    "desc": "smooth model: Chebyshev order of the V surface along dispersion"
+   },
+   {
+    "key": "surface_sigma",
+    "default": 3.0,
+    "desc": "smooth model: sigma-clip threshold when fitting the surface (rejects dead/deviant fibers)"
+   },
+   {
+    "key": "min_throughput",
+    "default": 0.0,
+    "desc": "relative throughput floor (fraction of the peak fiber). Fibers below it are FLAGGED in the mask instead of being boosted -- boosting them only amplifies noise. 0 disables"
+   },
+   {
+    "key": "shrinkage",
+    "default": false,
+    "desc": "apply the Wiener form t/(t^2+sigma_t^2) instead of 1/t: identical where the model is well measured, rolls off where sigma_t ~ t (bounded variance, small book-kept flux bias). Needs model: smooth"
+   },
+   {
+    "key": "gray_from_sky",
+    "default": false,
+    "desc": "refine the per-fiber gray factors from the brightest sky emission lines of each science frame (every fiber sees the same sky) -- no extra calibration exposure needed"
+   },
+   {
+    "key": "sky_nlines",
+    "default": 5,
+    "desc": "number of sky lines used by gray_from_sky"
+   }
+  ]
+ },
+ {
+  "section": "crosstalk",
+  "doc": "crosstalk",
+  "params": [
+   {
+    "key": "enabled",
+    "default": true,
+    "desc": "master on/off switch for the wing cross-talk correction; even when on, nothing runs until crosstalk.pinhole is set. The correction is OPTIONAL either way"
+   },
+   {
+    "key": "pinhole",
+    "default": "",
+    "desc": "raw 2-D pinhole-mask frame with isolated traces. When set, extraction is followed by a wing cross-talk correction: each pinhole trace defines a slit zone (nearest-pinhole in y, symmetric about the trace) whose measured profile gives the fraction of every fiber's flux that lands in its neighbours' apertures"
+   },
+   {
+    "key": "n_traces",
+    "default": 7,
+    "desc": "number of pinhole spots along the slit; each becomes one slit zone with its own wing profile"
+   },
+   {
+    "key": "halfwidth",
+    "default": 25,
+    "desc": "half-width in px of the recorded cross-dispersion wing profile"
+   },
+   {
+    "key": "nxbins",
+    "default": 8,
+    "desc": "dispersion bins the profile is measured in (wings vary along the spectrum); fractions are interpolated between bins"
+   },
+   {
+    "key": "max_dist",
+    "default": 0.0,
+    "desc": "how far from a trace centre the contamination model reaches, in px. 0 = automatic: the distance where the strongest measured wing drops below crosstalk.wing_floor of its peak"
+   },
+   {
+    "key": "wing_floor",
+    "default": 0.001,
+    "desc": "peak fraction defining the automatic reach when max_dist = 0"
+   },
+   {
+    "key": "mode",
+    "default": "solve",
+    "desc": "solve = exact banded solve of (I+C) F_true = F_meas per column | subtract = single-pass first-order subtraction c_ij * F_j"
+   },
+   {
+    "key": "isolation",
+    "default": 0.0,
+    "desc": "rows within which an isolated trace has no other trace brighter than isolation_ratio of its peak; lets crosstalk.pinhole be any frame with some isolated traces (e.g. a bright star on a few fibers). 0 = halfwidth"
+   },
+   {
+    "key": "isolation_ratio",
+    "default": 0.02,
+    "desc": "brightness limit, relative to the trace's peak, for the neighbours of an isolated trace"
+   }
+  ]
+ },
+ {
+  "section": "skysub",
+  "doc": "zoned fiber-domain sky subtraction",
+  "params": [
+   {
+    "key": "zoning",
+    "default": "auto",
+    "desc": "auto = bin the zone_by quantity into zones (num_zones of equal object-fiber count, or zone_edges); with zone_by nt the count is capped so each zone holds min_sky_per_zone sky fibers, and a telecentric instrument or a frame without sky fibers gets a single global sky | none = a single global sky | database = the fiber map's zone_coord column taken verbatim as zone ids, one zone per id (ignores zone_by, num_zones and min_sky_per_zone). Legacy values: instrument -> auto; fibermap, labels -> database; radius, throughput, flux, slit, column -> auto with that zone_by"
+   },
+   {
+    "key": "zone_by",
+    "default": "nt",
+    "desc": "nt = the instrument's non-telecentricity, i.e. the input angle of the light at each fiber (input_angle is accepted as a name for it) | radius = on-sky distance from zone_center | throughput = relative fiber throughput (zone_column, else the extracted flat, else a throughput column of the fiber map) | flux = each fiber's median flux in this frame (zone_flux_window) | slit = position along the slit (trace) | column = any numeric fiber-map column named by zone_column"
+   },
+   {
+    "key": "num_zones",
+    "default": 4,
+    "desc": "target number of sky zones; the effective count is capped by min(num_zones, n_sky // min_sky_per_zone). Zone edges are object-fiber percentiles, so each zone holds a similar number of object fibers (concentric non-telecentricity rings of roughly equal population); sky fibers fall into whichever zone their NT lands in. 1 (or zoning: none) = one global sky model"
+   },
+   {
+    "key": "zone_column",
+    "default": "",
+    "desc": "zone_by column: the fiber-map column to bin on. zone_by throughput: an optional fiber-map column to use instead of the extracted flat (blank = flat_rss.fits from the output folder, else corrected_relative_throughput / relative_throughput / throughput)"
+   },
+   {
+    "key": "zone_center",
+    "default": "",
+    "desc": "zone_by radius: centre 'x,y' in arcsec (fiber-map sky_x, sky_y). Blank = the median position of the object fibers"
+   },
+   {
+    "key": "zone_edges",
+    "default": [],
+    "desc": "explicit zone boundaries in the units of the zone_by quantity, ascending, e.g. [2.5, 5, 7.5] for radius in arcsec -> 4 zones. [] = num_zones zones holding equal numbers of object fibers. Used by zoning auto with zone_by radius, throughput, flux, slit or column"
+   },
+   {
+    "key": "zone_flux_window",
+    "default": "",
+    "desc": "zone_by flux: wavelength ranges lo:hi[,lo:hi] in Angstrom over which each fiber's median flux is taken (e.g. a line-free continuum band). Blank = all wavelengths. The zones then follow this frame's own light, so they can differ between exposures"
+   },
+   {
+    "key": "zone_sky_assign",
+    "default": "auto",
+    "desc": "auto = spread for zone_by radius, own for throughput, flux, slit and column | own = each sky fiber joins the zone of its own value | spread = sky fibers are ranked by value and spread evenly over the zones, so every zone has sky fibers even when the quantity means little for sky fibers parked away from the object field"
+   },
+   {
+    "key": "continuum_order",
+    "default": 3,
+    "desc": "per-fiber continuum order (to isolate sky lines)"
+   },
+   {
+    "key": "continuum_order_by_zone",
+    "default": [],
+    "desc": "per-zone continuum-order override, e.g. [3,5,4] (index = zone); empty = use continuum_order for all zones. Shown in the Parameters tab and written by the skysub tuner (per-zone)."
+   },
+   {
+    "key": "continuum_type",
+    "default": "Chebyshev",
+    "desc": "Chebyshev | Legendre | Spline3"
+   },
+   {
+    "key": "continuum_sigma",
+    "default": 3.0,
+    "desc": "sigma-clip for the continuum fit (rejects emission)"
+   },
+   {
+    "key": "continuum_iters",
+    "default": 5,
+    "desc": "sigma-clip iterations of the per-fiber continuum fit, matching IRAF fit1d's nit on axis=1. The default 5 is usually enough; the classic scripts use 10"
+   },
+   {
+    "key": "subtract_sky_continuum",
+    "default": true,
+    "desc": "on (default): the master sky CONTINUUM built from the sky fibers is subtracted as well as the sky lines. off: only the lines are removed and each fiber keeps its own continuum -- IRAF sub_skycont=no. The continuum term is subtracted UNSCALED, so turning it off is the honest choice when the fibers are not throughput-normalised: an unscaled continuum removes the wrong amount from a fiber whose throughput differs from the sky fibers'"
+   },
+   {
+    "key": "skyline_order",
+    "default": 1,
+    "desc": "order of the SPATIAL model of each sky line across fibers in a zone"
+   },
+   {
+    "key": "skyline_order_by_zone",
+    "default": [],
+    "desc": "per-zone spatial sky-line-order override, e.g. [1,2,1] (index = zone); empty = use skyline_order for all zones. Shown in the Parameters tab and written by the skysub tuner (per-zone)."
+   },
+   {
+    "key": "skyline_use_all",
+    "default": false,
+    "desc": "fit sky lines on all fibers (true) vs sky fibers only (false)"
+   },
+   {
+    "key": "skyline_use_all_by_zone",
+    "default": [],
+    "desc": "per-zone override of skyline_use_all (index = zone, zones numbered as in the Step-1 window; null entries fall back to the scalar). [] = use the scalar for every zone. Lets e.g. an object-crowded zone fit sky lines on sky fibers only while a sparse zone uses all fibers"
+   },
+   {
+    "key": "master_iterations",
+    "default": 5,
+    "desc": "sky_combine sigma_clip: clipping iterations used when averaging fibers into the sky"
+   },
+   {
+    "key": "master_sigma",
+    "default": 3.0,
+    "desc": "sky_combine sigma_clip: clip threshold in units of sky_clip_scale"
+   },
+   {
+    "key": "sky_combine",
+    "default": "sigma_clip",
+    "desc": "mean = plain mean | wmean = inverse-variance weighted mean | median = median | sigma_clip = iterative clipping (master_iterations, master_sigma, sky_clip_center, sky_clip_scale), survivors combined by sky_clip_combine | minmax = drop the sky_nlow lowest and sky_nhigh highest values per pixel, then combine the rest by sky_clip_combine"
+   },
+   {
+    "key": "sky_combine_by_zone",
+    "default": [],
+    "desc": "per-zone override of sky_combine (index = zone, null = use sky_combine), e.g. [median, sigma_clip, mean]. Written by the skysub tuner"
+   },
+   {
+    "key": "sky_clip_center",
+    "default": "mean",
+    "desc": "mean = clip about the mean (the original fibra master sky) | median = clip about the median (robust when object light leaks into the fibers being averaged)"
+   },
+   {
+    "key": "sky_clip_scale",
+    "default": "std",
+    "desc": "std = standard deviation | mad = 1.4826 x median absolute deviation (robust; needs 5 or more fibers to be stable)"
+   },
+   {
+    "key": "sky_clip_combine",
+    "default": "auto",
+    "desc": "auto = wmean when ivar_weight is on, else mean | mean = plain mean | wmean = inverse-variance weighted mean | median = median"
+   },
+   {
+    "key": "sky_nlow",
+    "default": 1,
+    "desc": "minmax: number of lowest values dropped at each pixel"
+   },
+   {
+    "key": "sky_nhigh",
+    "default": 1,
+    "desc": "minmax: number of highest values dropped at each pixel"
+   },
+   {
+    "key": "master_source",
+    "default": "zone_sky",
+    "desc": "zone_sky = sky fibers of the zone (all sky fibers when the zone has fewer than min_sky_per_zone) | zone_all = every fiber of the zone, sky and object | global_sky = every sky fiber, all zones | global_all = every fiber of the frame"
+   },
+   {
+    "key": "master_source_by_zone",
+    "default": [],
+    "desc": "per-zone override of master_source (index = zone, null = use master_source), e.g. [zone_sky, zone_all]. Written by the skysub tuner"
+   },
+   {
+    "key": "skyline_model",
+    "default": "fit",
+    "desc": "fit = spatial polynomial of skyline_order across the fitting fibers, so each line can change across the zone | average = a single sky-line spectrum per zone, the sky_combine average of the fitting fibers (sky fibers, or all fibers with skyline_use_all)"
+   },
+   {
+    "key": "skyline_model_by_zone",
+    "default": [],
+    "desc": "per-zone override of skyline_model (index = zone, null = use skyline_model), e.g. [fit, average]. Written by the skysub tuner"
+   },
+   {
+    "key": "min_sky_per_zone",
+    "default": 6,
+    "desc": "caps the zone count (effective zones = min(num_zones, n_sky // min_sky_per_zone)) and sets the sky-pooling threshold: because zone edges are object-driven, any zone holding fewer than this many sky fibers builds its master sky continuum from all sky fibers (a global pool) rather than just its own, so sky-poor zones still get a well-determined sky. Ignored when there are no sky fibers"
+   },
+   {
+    "key": "nt_per_arcsec",
+    "default": 0.0,
+    "desc": "non-telecentricity per arcsec of radial offset (radius->arcsec calibration for the zone coordinate). 0 = use the instrument's built-in nt_scale. Tunable from the skysub Step-1 GUI"
+   },
+   {
+    "key": "split_nt_sign",
+    "default": false,
+    "desc": "treat the two DIRECTIONS of non-telecentricity as separate zones: the requested num_zones is divided between the negative and positive side (4 => 2 + 2; an odd count gives the extra zone to the side with more object fibers), a hard boundary sits at NT = 0 so no zone straddles it, and zones are numbered most-negative first. off = zones bin on |NT| and each zone mixes both signs"
+   },
+   {
+    "key": "subtract_model",
+    "default": true,
+    "desc": "on: the spatial sky-line polynomial is fitted and subtracted ONLY at columns where the sky fibers show real line flux (above line_threshold x noise, grown by line_grow px) -- at pure-continuum wavelengths the line model is exactly zero, so object fibers no longer inherit a fresh noise realisation (~sigma*sqrt((order+1)/N_sky)) at every pixel. off = legacy: fit at every unmasked column"
+   },
+   {
+    "key": "ivar_weight",
+    "default": true,
+    "desc": "on: the per-fiber continuum fits, the per-column spatial line fits and the master-sky combination are inverse-variance weighted using the propagated variance, so noisy fibers/pixels stop steering the sky model. off = legacy unweighted fits and plain clipped mean"
+   },
+   {
+    "key": "line_high_sigma",
+    "default": 2.0,
+    "desc": "asymmetric sigma clip for the per-column spatial line fit, HIGH side: fibers deviating above the fit by more than this are rejected and the fit repeats. Object emission is strictly positive, so a tight high clip (IRAF fit1d high=2) makes skyline_use_all=true SAFE on object fibers while sky-line flux, common to all fibers, survives"
+   },
+   {
+    "key": "line_low_sigma",
+    "default": 3.0,
+    "desc": "asymmetric sigma clip for the spatial line fit, LOW side (IRAF fit1d low=3): looser, so genuine sky-level scatter is kept"
+   },
+   {
+    "key": "line_clip_iter",
+    "default": 5,
+    "desc": "clip-and-refit iterations for the spatial line fit (IRAF fit1d nit). 0 disables clipping (exact legacy behaviour). Clipping only engages when the fit uses at least max(8, 2*(order+2)) fibers, so sparse sky-only fits are never destabilised"
+   },
+   {
+    "key": "line_threshold",
+    "default": 2.5,
+    "desc": "sky-line column detection threshold, in units of the per-column noise of the median sky (used when subtract_model is on)"
+   },
+   {
+    "key": "line_grow",
+    "default": 2,
+    "desc": "detected line columns are widened by this many pixels on each side so line wings are still corrected"
+   },
+   {
+    "key": "use_sky_fibers",
+    "default": true,
+    "desc": "whether the fiber map's sky fibers (Type='sky') are used for zoning. False = ignore them and build one global sky model. Set from the 'sky fibers?' radio in the skysub Step-1 GUI"
+   },
+   {
+    "key": "n_sky_groups",
+    "default": 0,
+    "desc": "number of sky-fiber groups (offset bundles/clusters) to split the sky fibers into. 0 = detect automatically with friends-of-friends; a positive value forces exactly that many groups (agglomerative). Set from the '# sky groups' slider in the skysub Step-1 GUI"
+   },
+   {
+    "key": "mask",
+    "default": "",
+    "desc": "wavelength ranges lo:hi[,lo:hi] in Angstrom excluded from the continuum and sky-line fits \u2014 chip gaps, detector defects, strong object emission. Data in masked ranges passes through unaltered by the line model"
+   },
+   {
+    "key": "method",
+    "default": "zones",
+    "desc": "zones = sky model from the sky fibers, per zone | sky_frame = subtract a separate sky exposure fiber by fiber, scaled by a smooth function of wavelength measured on the sky lines (for IFUs without sky fibers, e.g. NIRWALS)"
+   },
+   {
+    "key": "sky_frame",
+    "default": "",
+    "desc": "method sky_frame: the sky exposure's RSS, reduced like the science up to flexure (same fibers; resampled to the science grid if needed)"
+   },
+   {
+    "key": "sky_scale_order",
+    "default": 2,
+    "desc": "method sky_frame: order of the polynomial in wavelength fitted to the science/sky ratio at the sky-line columns (0 = one constant factor)"
+   }
+  ]
+ },
+ {
+  "section": "stdcor",
+  "doc": "standard-star extraction (2-D Moffat over fibers -> 1-D spectrum)",
+  "params": [
+   {
+    "key": "n_bins",
+    "default": 30,
+    "desc": "wavelength bins for the Moffat centroid/width tracks (ADR + seeing)"
+   },
+   {
+    "key": "alpha_multiple",
+    "default": 5.0,
+    "desc": "star-fiber selection radius as a multiple of the Moffat scale-length alpha (radius = alpha_multiple x alpha). A generous value (~5) keeps the star core plus a background ring, which stabilises the per-column fit; smaller values use a tighter aperture."
+   },
+   {
+    "key": "moffat_beta",
+    "default": 2.0,
+    "desc": "Moffat PSF power index (beta/q) for the standard-star 2-D fit. 2.0 is a good default for seeing-limited data; raise for a more Gaussian core, lower for heavier wings, to match your instrument+site PSF"
+   },
+   {
+    "key": "fix_fwhm",
+    "default": false,
+    "desc": "freeze the Moffat width across wavelength to the white-light fit (one seeing FWHM for the whole spectrum; the ADR centroid track is still fitted per bin). False = width free per bin, following wavelength-dependent seeing"
+   },
+   {
+    "key": "flux_estimator",
+    "default": "aperture",
+    "desc": "aperture (default) = per column, SUM the background-subtracted data over the star fibers and divide by the model enclosed fraction -- the fitted width only sets a few-percent correction, so alpha errors move the flux by percent. model = the analytic Moffat integral pi*A*alpha^2/(beta-1): exact when the PSF is truly the fitted Moffat but its error is unbounded in A*alpha^2 when the free width drifts (halo, fiber-aperture smearing)"
+   },
+   {
+    "key": "standard_rss",
+    "default": "",
+    "desc": "sky-subtracted standard RSS to extract (the skysub _ss output for the standard). Blank -> auto-detect the latest *_ss.fits in the output dir, so you normally leave it empty."
+   }
+  ]
+ },
+ {
+  "section": "fluxcal",
+  "doc": "absolute flux calibration (needs --std and catalog); var x= factor^2",
+  "params": [
+   {
+    "key": "catalog",
+    "default": "",
+    "desc": "standard catalog: wavelength, F_lambda*1e-17. REQUIRED (blank -> skipped)"
+   },
+   {
+    "key": "extinction",
+    "default": "",
+    "desc": "atmospheric extinction table (wavelength, mag/airmass); blank = none"
+   },
+   {
+    "key": "standard",
+    "default": "",
+    "desc": "1-D standard-star spectrum (the stdcor _std1d output) used to build the sensitivity function; blank -> --std, or the manifest"
+   },
+   {
+    "key": "telescope_diameter_m",
+    "default": 2.0,
+    "desc": "primary mirror diameter (m) -> collecting area. SET TO YOURS."
+   },
+   {
+    "key": "function",
+    "default": "spline3",
+    "desc": "spline3 | legendre | chebyshev (sensitivity-curve basis, log-F_nu)"
+   },
+   {
+    "key": "order",
+    "default": 6,
+    "desc": "sensitivity fit order / spline knots"
+   },
+   {
+    "key": "low_reject",
+    "default": 2.5,
+    "desc": "lower sigma rejection on sensitivity points (drops telluric bands)"
+   },
+   {
+    "key": "high_reject",
+    "default": 2.5,
+    "desc": "upper sigma rejection on sensitivity points"
+   },
+   {
+    "key": "niter",
+    "default": 5,
+    "desc": "sensitivity-fit rejection iterations"
+   },
+   {
+    "key": "band_width",
+    "default": 30.0,
+    "desc": "band (A) averaged around each catalog wavelength when sampling the std"
+   },
+   {
+    "key": "catalog_scale",
+    "default": 1e-17,
+    "desc": "multiplier converting the catalog's flux column to erg/cm2/s/A. IRAF onedstds / calspec-style tables: 1e-17 (default). ESO spectrophotometric f*.dat standards: 1e-16. A wrong scale is invisible in the sensitivity fit (any constant is absorbed) and makes every science flux uniformly wrong by the same factor -- check your table's units"
+   },
+   {
+    "key": "catalog_units",
+    "default": "flux",
+    "desc": "how to read the catalog's second column. flux: F_lambda in units of catalog_scale (ESO f*.dat, CALSPEC-style tables). abmag: AB magnitudes (IRAF onedstds, ESO m*.dat), converted with F_nu = 10^(-0.4 (m + 48.60)). Reading a magnitude table as flux gives a wrong sensitivity SHAPE, not merely a wrong scale; fibra warns when column 2 looks like magnitudes"
+   },
+   {
+    "key": "sample_step",
+    "default": 0.0,
+    "desc": "spacing (A) of the points where the standard is sampled. 0 = only at the catalog's tabulated wavelengths, so the number of points is set by the catalog file and band_width cannot increase it. >0 = sample on a regular grid, interpolating the catalog (in log F_nu) between its points -- valid only where the star's spectrum is smooth, so exclude its absorption lines with sample_exclude. Keep band_width <= sample_step so neighbouring samples stay independent"
+   },
+   {
+    "key": "sample_exclude",
+    "default": "",
+    "desc": "wavelength ranges never sampled, 'lo:hi,lo:hi'. Use it for the standard's own absorption lines (the broad Balmer lines of a DA white dwarf such as EG 21) and for telluric bands, where an interpolated catalog value or the atmosphere would put structure into the sensitivity that is not the instrument's"
+   }
+  ]
+ },
+ {
+  "section": "telluric",
+  "doc": "telluric-absorption correction; var /= T^2",
+  "params": [
+   {
+    "key": "source",
+    "default": "standard",
+    "desc": "standard = derive from the standard star | file = read transmission_path | none = OFF"
+   },
+   {
+    "key": "transmission_path",
+    "default": "",
+    "desc": "transmission table (wavelength, T) when source: file"
+   },
+   {
+    "key": "fit_order",
+    "default": 5,
+    "desc": "standard-continuum fit order when source: standard"
+   },
+   {
+    "key": "floor",
+    "default": 0.02,
+    "desc": "minimum transmission used (avoids divide-by-zero blow-ups)"
+   },
+   {
+    "key": "bands",
+    "default": [],
+    "desc": "telluric absorption band windows as a YAML list of [lo,hi] wavelength pairs in Angstrom. Empty = a built-in optical/NIR O2/H2O set. Override for your wavelength coverage"
+   },
+   {
+    "key": "sky_bridge",
+    "default": true,
+    "desc": "when the transmission is derived from the standard, bridge it across the sky-line wavelength ranges skysub detected (SKYLINES header card): negative sky residuals in the standard would otherwise masquerade as narrow absorption and dividing the science by them ADDS the sky lines back. false = legacy behaviour"
+   },
+   {
+    "key": "airmass_scaling",
+    "default": true,
+    "desc": "scale the transmission from the standard's airmass to the science's, band by band: T_sci = T_std ** ((X_sci / X_std) ** beta); the optical depth of unsaturated bands scales linearly with airmass (beta 1), saturated line cores slower (beta ~0.5-0.6). Exponents go into the header (TELEXO2, TELEXH2O)"
+   },
+   {
+    "key": "beta_o2",
+    "default": 0.55,
+    "desc": "airmass power beta of the O2 bands (gamma, B, A)"
+   },
+   {
+    "key": "beta_h2o",
+    "default": 0.6,
+    "desc": "airmass power beta of the H2O bands (every band window that is not an O2 band)"
+   },
+   {
+    "key": "fit_water",
+    "default": false,
+    "desc": "fit a scale of the water exponent on the science itself (the value that leaves the median science spectrum smoothest across each water band), since water vapour changes in time and direction independently of airmass (TELWSCL)"
+   },
+   {
+    "key": "airmass_keyword",
+    "default": "AIRMASS",
+    "desc": "header keyword holding the airmass of the science and the standard (falls back to AIRMASS, then SECZ)"
+   },
+   {
+    "key": "file_airmass",
+    "default": 0.0,
+    "desc": "source file: airmass at which the transmission file applies (0 = the transmission is used unscaled)"
+   }
+  ]
+ },
+ {
+  "section": "cube",
+  "doc": "datacube reconstruction; THREADS inverse-variance (+DAR/covariance/WCS)",
+  "params": [
+   {
+    "key": "method",
+    "default": "gaussian",
+    "desc": "gaussian = Shepard/MaNGA weighting (smooth) | drizzle = area overlap"
+   },
+   {
+    "key": "out_arcsec_per_pixel",
+    "default": 0.5,
+    "desc": "output spaxel size (arcsec); smaller = finer, lower S/N each"
+   },
+   {
+    "key": "core_diameter_arcsec",
+    "default": 1.0,
+    "desc": "fiber core diameter on sky (arcsec)"
+   },
+   {
+    "key": "gaussian_sigma_arcsec",
+    "default": 0.7,
+    "desc": "Gaussian kernel sigma (arcsec); used only when method: gaussian"
+   },
+   {
+    "key": "rlim_arcsec",
+    "default": 1.6,
+    "desc": "max radius (arcsec) a fiber contributes to a spaxel (~2-3x sigma)"
+   },
+   {
+    "key": "dar_correct",
+    "default": false,
+    "desc": "register wavelength planes for differential atmospheric refraction"
+   },
+   {
+    "key": "parallactic_angle",
+    "default": 0.0,
+    "desc": "DAR direction (deg E of N)"
+   },
+   {
+    "key": "ref_wave",
+    "default": 0.0,
+    "desc": "DAR reference wavelength (A); 0 = median of the axis"
+   },
+   {
+    "key": "dar_temperature",
+    "default": 7.0,
+    "desc": "site air temperature (deg C) for the DAR atmospheric-refraction model (defaults suit a mid-altitude site; set to your observatory)"
+   },
+   {
+    "key": "dar_pressure",
+    "default": 600.0,
+    "desc": "site atmospheric pressure (mm Hg) for the DAR model"
+   },
+   {
+    "key": "dar_water_vapour",
+    "default": 8.0,
+    "desc": "site water-vapour pressure (mm Hg) for the DAR model"
+   },
+   {
+    "key": "covariance",
+    "default": false,
+    "desc": "compute the per-channel covariance factor (median stored in header)"
+   },
+   {
+    "key": "celestial_wcs",
+    "default": false,
+    "desc": "write an RA/Dec(TAN)+wavelength WCS (needs RA/DEC in header)"
+   },
+   {
+    "key": "position_angle",
+    "default": 0.0,
+    "desc": "field position angle (deg) for the celestial WCS"
+   },
+   {
+    "key": "pixel_shape",
+    "default": "rectangle",
+    "desc": "output spaxel lattice: 'rectangle' (square spaxels of out_arcsec_per_pixel) or 'hexagon' (hex lattice: odd rows staggered half a pixel, rows sqrt(3)/2 x pitch apart, each spaxel a regular hexagon with flat-to-flat = out_arcsec_per_pixel; needs method: gaussian). The header records the shape and the stagger"
+   },
+   {
+    "key": "objects_only",
+    "default": true,
+    "desc": "grid only object fibers; sky-flagged fibers sit far outside the science bundle and would only add empty spaxels. Set false to include them"
+   },
+   {
+    "key": "x_min",
+    "default": 0.0,
+    "desc": "cube x lower limit in arcsec (fiber-map frame). Leave x_min == x_max for automatic extent from the fiber positions; fibers outside the limits are dropped"
+   },
+   {
+    "key": "x_max",
+    "default": 0.0,
+    "desc": "cube x upper limit in arcsec; x_min == x_max -> automatic"
+   },
+   {
+    "key": "y_min",
+    "default": 0.0,
+    "desc": "cube y lower limit in arcsec; y_min == y_max -> automatic"
+   },
+   {
+    "key": "y_max",
+    "default": 0.0,
+    "desc": "cube y upper limit in arcsec; y_min == y_max -> automatic"
+   },
+   {
+    "key": "show_progress",
+    "default": true,
+    "desc": "show a spatial-reconstruction progress bar while building the cube (needs the optional 'progress' package: pip install \".[progress]\"; harmlessly ignored if absent)"
+   },
+   {
+    "key": "write_variance",
+    "default": true,
+    "desc": "write an explicit VAR extension (= 1/IVAR) into the cube alongside IVAR. Most downstream tools look for a variance or error cube BY NAME and do not recognise inverse variance, so this is on by default"
+   },
+   {
+    "key": "write_error",
+    "default": false,
+    "desc": "also write an ERR extension (1-sigma = sqrt(1/IVAR)). Off by default -- VAR plus IVAR is usually enough"
+   }
+  ]
+ },
+ {
+  "section": "combine",
+  "doc": "register and combine exposures: append dithers into one fiber set, or combine repeats fiber by fiber",
+  "params": [
+   {
+    "key": "method",
+    "default": "manual",
+    "desc": "manual = stack (or use offsets_file) | auto = white-light centroids"
+   },
+   {
+    "key": "astrometry_file",
+    "default": null,
+    "desc": "optional per-fiber positions overriding sky_x/sky_y for combination: FITS bintable, plain 'x y'/'trace x y' text, or a fiber-map CSV with named sky_x/sky_y[/trace] columns (non-numeric columns like Type are skipped). Blank = use each frame's attached fiber map. A missing file is NOT fatal: combine warns and falls back to the attached fiber maps"
+   },
+   {
+    "key": "offsets_file",
+    "default": null,
+    "desc": "optional FITS/CSV of per-exposure X_offset, Y_offset, flux_scale"
+   },
+   {
+    "key": "aperture_radius_pixels",
+    "default": 5.0,
+    "desc": "photometry aperture for auto centroid registration"
+   },
+   {
+    "key": "mode",
+    "default": "append",
+    "desc": "append = every fiber of every exposure becomes a row; for dithers, the cube grids them all (default) | mean = mean of the spectra, row by row (no fiber map, offsets or registration used; the exposures need the same rows) | wmean = inverse-variance weighted mean, row by row | median = median, row by row | sum = sum, row by row (inputs in counts only; spectra after fluxcal are per second, so use a mean) | sigma_clip = reject outliers, then combine the kept values with clip_combine | minmax = drop the nlow lowest and nhigh highest values, then combine with clip_combine | std = standard deviation across the exposures (a scatter map, not a flux) | mad = 1.4826 x median absolute deviation across the exposures (a robust scatter map)"
+   },
+   {
+    "key": "sigma_low",
+    "default": 3.0,
+    "desc": "sigma_clip: reject values below centre - sigma_low x scale"
+   },
+   {
+    "key": "sigma_high",
+    "default": 3.0,
+    "desc": "sigma_clip: reject values above centre + sigma_high x scale"
+   },
+   {
+    "key": "maxiters",
+    "default": 5,
+    "desc": "sigma_clip: maximum clipping rounds (stops earlier when nothing changes; a rejected value is never put back)"
+   },
+   {
+    "key": "clip_center",
+    "default": "median",
+    "desc": "median = median of the kept values, robust (sigma_clip centre) | mean = mean of the kept values"
+   },
+   {
+    "key": "clip_scale",
+    "default": "noise",
+    "desc": "noise = each value's own variance, the choice for a few exposures (sigma_clip scale; needs the variances, which reduced spectra carry) | mad = 1.4826 x median absolute deviation of the kept values, robust with about 5 or more exposures (with 3 exposures it rejected 11 % of good values in a test) | std = standard deviation of the kept values; a single outlier among N values sits at most (N-1)/sqrt(N) std from the mean, so with fewer than about 10 exposures it cannot be clipped at 3 sigma"
+   },
+   {
+    "key": "clip_combine",
+    "default": "mean",
+    "desc": "mean = mean of the kept values (sigma_clip, minmax) | wmean = inverse-variance weighted mean of the kept values | median = median of the kept values | sum = sum of the kept values, rescaled by sum_rescale"
+   },
+   {
+    "key": "nlow",
+    "default": 1,
+    "desc": "minmax: number of lowest values rejected in each pixel"
+   },
+   {
+    "key": "nhigh",
+    "default": 1,
+    "desc": "minmax: number of highest values rejected in each pixel (cosmic rays)"
+   },
+   {
+    "key": "min_keep",
+    "default": 1,
+    "desc": "sigma_clip / minmax: never reject below this many values in a pixel"
+   },
+   {
+    "key": "ddof",
+    "default": 1,
+    "desc": "std: delta degrees of freedom (1 = sample standard deviation); also used by std-scaled clipping"
+   },
+   {
+    "key": "sum_rescale",
+    "default": true,
+    "desc": "sum: multiply by N / n_used where values were rejected or bad, so every pixel is on the scale of N exposures"
+   },
+   {
+    "key": "ext",
+    "default": "",
+    "desc": "FITS extension holding the spectra in the files to combine, as an HDU index (0 = primary) or an EXTNAME such as SCI. Blank = automatic: the primary HDU of fibra products, otherwise the single image extension; a file with several image extensions is refused with their list (the Frame Combination dialog asks)"
+   },
+   {
+    "key": "planes",
+    "default": "",
+    "desc": "for a file whose image is 3-D (several frames stacked in a single HDU): the planes to use as frames, counted from 0, e.g. 0,2 or 1-3. Blank or all = every plane (the Frame Combination dialog asks). Each plane is a separate exposure for the row-by-row modes"
+   },
+   {
+    "key": "output",
+    "default": "",
+    "desc": "file name of the combined RSS. Blank = combined_rss.fits in paths.output_dir; a bare name (e.g. ngc1234_mean.fits) is written in paths.output_dir; a path with a folder is used as given; .fits is added when there is no extension. Its cube is <name>_cube.fits"
+   }
+  ]
+ }
+]

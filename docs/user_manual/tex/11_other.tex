@@ -1,0 +1,32 @@
+\section{Combining exposures (\code{combine})}\label{sec:combine}
+
+\emph{Module} \code{fibra.core.combine}. \emph{Input} the final RSS of every science frame of a full run. \emph{Output} a single RSS (\p{output}, by default \code{combined\_rss.fits}), which the cube stage grids like a single exposure. The stage runs only on a full run, not with \code{--from} or \code{--only}.
+
+\p{mode} chooses between two kinds of combination. With \code{append} (the default, for dithers) every fiber of every exposure becomes a row, as described below. The other modes combine repeats of the same pointing row by row, without fiber map, offsets or registration (the exposures need the same rows): \code{mean}, \code{wmean} (inverse-variance weighted), \code{median}, \code{sum} (inputs in counts only, rescaled by $N/n_{\rm used}$ with \p{sum\_rescale}), \code{sigma\_clip} (rejection about \p{clip\_center} at \p{sigma\_low} and \p{sigma\_high} times \p{clip\_scale}, at most \p{maxiters} rounds, never below \p{min\_keep} values, the survivors combined by \p{clip\_combine}) and \code{minmax} (the \p{nlow} lowest and \p{nhigh} highest values dropped); \code{std} and \code{mad} return scatter maps across the exposures. With few exposures the scale \code{noise}, each value's own variance, is the reliable choice: a single outlier among $N$ values lies at most $(N-1)/\sqrt N$ standard deviations from their mean, so with fewer than about ten exposures the \code{std} scale cannot clip it at 3$\sigma$.
+
+With \code{append}:
+
+\begin{enumerate}
+\item \emph{Fiber positions.} With \p{astrometry\_file}, per-fiber positions replace the fiber map's: a single table (\code{x y} or \code{trace x y} rows in arcsec, a CSV with named columns such as the fiber map itself, or a FITS table) shared by all exposures, or a FITS table per exposure.
+\item \emph{Offsets.} With \p{method} = \code{manual}, \p{offsets\_file} gives a single row \code{x\_offset y\_offset [flux\_scale]} per exposure, in arcsec and in frame order; without a file the exposures are stacked with zero offsets. With \code{auto}, each exposure's white-light image (median over wavelength per fiber, minus its median, negative values set to 0) gives a flux-weighted centroid; the offsets bring each centroid onto the first exposure's, and the flux scale is the ratio of the first exposure's summed white light to this exposure's.
+\item \emph{Wavelengths.} Exposures are trimmed to the common wavelength range. If their grids still differ, they are interpolated linearly onto the first exposure's grid (the header notes that the interpolated variances are approximate).
+\item \emph{Concatenation.} Fluxes are multiplied by their scale and variances by its square; positions are shifted by the offsets; every fiber of every exposure becomes a single row of the output, with the sky flags kept and the traces renumbered. The header records each exposure's offsets and scale (\code{XOFFnn}, \code{YOFFnn}, \code{SCALnn}).
+\end{enumerate}
+A fiber map that does not describe exactly the extracted rows of an exposure stops the stage with a message, because the rows could not be matched to positions.
+
+\subsection{Parameters in detail}
+%%PARAMS:combine%%
+
+\section{Master calibration frames (\code{fibra masters})}\label{sec:masters}
+
+\emph{Module} \code{fibra.core.imcombine}. The command \code{fibra masters CONFIG --type bias|dark|flat|arc} combines raw frames of a single type, listed in the manifest or given with \code{--frames}, into a single master frame, and with \code{--update-config} writes its path into the configuration. It is separate from the per-frame chain, which only reads the masters.
+\begin{enumerate}
+\item With \code{--detproc}, each frame is first bias-, dark- and bad-pixel-processed with the configuration's files.
+\item With \code{--scale mean} or \code{median}, each frame is multiplied by the ratio of the stack's mean level to its own, which is useful for flats of different lamp level.
+\item With \code{--reject sigclip} and at least three frames, pixels deviating from the stack median by more than \code{--sigma-low} or \code{--sigma-high} times their expected noise (the frames' variances when every frame has a variance, otherwise 1.4826 times the MAD across the stack) are rejected, iteratively. Incoming masks are always honoured.
+\item The kept values are combined by \code{median}, \code{mean} or \code{sum} (the sum is rescaled for rejected frames). The variance is that of the mean of the kept frames, multiplied by $\pi/2$ for the median and by the number of frames squared for the sum.
+\end{enumerate}
+
+\section{Line-spread function}\label{sec:lsf}
+
+\emph{Module} \code{fibra.core.lsf}. The spectral resolution varies along the slit and with wavelength, and a spaxel built from several fibers has the resolution of their blend. With \p{wavecal.save\_arc}, the arc is resampled onto the science grid; combined and gridded like the science, it gives an arc cube whose wavelength axis matches the science cube. The function \code{measure\_lsf\_cube} fits each arc line (found in the cube's median spectrum, at least 8 times its robust noise above the median and 6\,\AA{} apart, at most 40) in every spaxel with a Gaussian plus a straight line over $\pm8$\,\AA, keeps fits with a signal-to-noise ratio of at least 8, and fits a polynomial of order 2 in wavelength through the line widths of each spaxel (at least 3 lines), limited to between half the smallest and twice the largest measured width. The result is the Gaussian $\sigma(\lambda)$ of the line-spread function in every spaxel, including the pixel sampling. In version 0.2.8 this is a library function, called from Python on an arc cube; it is not a stage of the chain.

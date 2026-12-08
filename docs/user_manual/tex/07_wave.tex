@@ -1,0 +1,54 @@
+\section{Wavelength calibration (\code{wavecal})}\label{sec:wave}
+
+\emph{Module} \code{fibra.core.wavecal}. \emph{Input} the extracted arc (\code{arc\_rss.fits}, or \p{paths.arc}) and the flat-fielded science (\code{\_ff}). \emph{Output} the science resampled onto a single wavelength grid shared by all fibers (\code{\_wcal}) and, with \p{save\_arc}, the arc on the same grid (\code{arc\_rss\_wcal.fits}).
+
+The stage follows the IRAF sequence identify $\to$ reidentify $\to$ dispcor: a dispersion solution is found on a single reference fiber, carried to every fiber, and used to resample the spectra.
+
+\subsection{Line detection and centroids}
+
+The line list (\p{linelist}) is read as wavelength and, when present, intensity per row; only lines inside [\p{wmin}, \p{wmax}] are used when those are set. In a spectrum $f$, with $\tilde f$ its median and $s=1.4826\,{\rm MAD}(f)$, peaks are found by \code{find\_peaks} with a minimum height $\tilde f+$\p{min\_snr}$\,s$, a minimum prominence \p{min\_snr}$\,s$ and a minimum separation of \p{fwhm} pixels. Each peak is refined by a Gaussian-plus-constant fit over $\pm5$ pixels; when the fit fails or moves the centre by more than the window, the flux-weighted centroid is used.
+
+\subsection{Dispersion solution}
+
+A solution $\lambda(p)$ of family \p{kind} (Legendre, Chebyshev, power series, or a cubic spline with \p{order}$-1$ interior knots) is fitted to (pixel, wavelength) pairs with three rounds of rejection at $\pm3$ times the rms. The rms of the kept pairs is recorded with the solution.
+
+\subsection{Identification on the reference fiber}
+
+The reference fiber is \p{ref\_ap} (the middle fiber when $-1$). A single of three routes gives its solution.
+\begin{description}[style=nextline,leftmargin=1.2em]
+\item[User lines] When \p{identify\_lines} names a file of (pixel, wavelength) pairs, typically saved from an interactive Identify session, the solution is fitted to exactly these pairs and no automatic identification runs.
+\item[\code{rascal}] The method of the RASCAL class. The 50 brightest peaks and the 95 most intense list lines vote in a two-dimensional Hough accumulator over dispersion (within \p{cdelt}\,$\pm$\,\p{cdsearch}) and intercept (around the start of the list), weighted by line intensity, which gives a linear seed without a zero-point guess. Candidate correspondences within 90 pixels of the seed are then sampled by RANSAC: 40\,000 draws of a pair from each of \p{order}$+1$ pixel bins, each fitted with a polynomial and scored by the intensity-weighted number of peaks it explains within 2 pixels minus three times their rms. The eight best hypotheses are extended by the iterative matcher below, and the candidate that matches the most lines (then the lowest rms) is kept. If no consensus is found, the stage falls back to the spacing method; from fibra 0.2.4 it prints the reason and records the route as \code{spacing (rascal failed)}.
+\item[\code{spacing}] The IRAF \code{autoidentify} analogue. For 81 trial dispersions across \p{cdelt}\,$\pm$\,\p{cdsearch} (restricted to positive values with \p{cddir} $=+1$ and to negative values with $-1$; from 0.2.4 the stage passes \p{cddir} to this route), every (peak, line) pair implies a zero point; the densest window of implied zero points, weighted by peak amplitude and line intensity, gives the zero point of that trial. Each trial is refined by the iterative matcher at order $\le2$ and scored by the number of matched lines plus 0.3 times the summed logarithmic intensity; the best is refined at full order.
+\end{description}
+\emph{Iterative matcher.} Starting from the seed, the predicted wavelength of every peak is matched to the nearest list line within a tolerance of 5 pixels, reduced by 0.6 per iteration to no less than 1.5 pixels; each line keeps its closest peak. The first two iterations fit order 1, so that a flexible fit is less able to absorb misidentifications; later ones fit the requested order, capped at a third of the number of matched lines. Matches deviating by more than three times the robust scatter (or 0.3\,\p{cdelt}) are dropped. A final pass re-matches all peaks within 3\,\p{cdelt}, removes outliers with a low-order robust fit, and refits at $\min(\text{\p{order}},\lfloor n/3\rfloor)$ for $n$ matched lines.
+
+\subsection{Reidentification}
+
+The reference lines are carried to every fiber. With \p{reidentify\_trace}, the walk proceeds outward from the reference in both directions, each fiber being compared with the last fiber that solved cleanly; otherwise every fiber is compared with the reference. For each fiber:
+\begin{enumerate}
+\item The shift is the peak of the cross-correlation with the comparison fiber within \p{reidentify\_max\_shift} pixels, refined by a parabola through the peak. Both spectra are first limited to three times their 99th-percentile positive level, so that a cosmic ray on the uncleaned arc does not dominate the correlation. When the shift departs by more than 3 pixels from the shift expected from the previous steps, the search is repeated within 3 pixels of the expectation.
+\item Each seed line is re-centred at its shifted position by the Gaussian fit within \p{reidentify\_window} pixels and kept when its amplitude exceeds \p{min\_snr} times the fiber's own robust noise.
+\item With \p{reidentify\_mode} = \code{refit} and at least $\max(4,\text{\p{order}}+1)$ lines, a new solution is fitted at the requested order; otherwise (or in \code{shift} mode) the seed solution shifted by the measured amount is used.
+\item When more than \p{reidentify\_nlost} lines (default: a third of the reference lines, at least 3) are lost, the fiber is flagged and the shifted solution is used.
+\item A fiber that solved cleanly passes on the full reference line list, placed through its own solution, so a line missed in a single fiber is looked for again in the next.
+\end{enumerate}
+The header of the science records the number of failed fibers (\code{WCNFLAG}, with their rows in \code{WCFLAGD}) and the number solved with fewer than 60\,\% of the reference lines (\code{WCNFEW}).
+
+\begin{caution}The reference solution is fitted at $\min(\text{\p{order}},\lfloor n/3\rfloor)$, while the per-fiber refits use \p{order} itself. With few reference lines, raising \p{order} beyond $n/3$ changes the per-fiber solutions but not the reference solution.\end{caution}
+
+\subsection{Resampling (dispcor)}
+
+The output grid starts at the largest blue edge and ends at the smallest red edge of all fiber solutions, so every fiber covers it; its step is the median dispersion, and \p{output\_w1}, \p{output\_w2}, \p{output\_dw} and \p{output\_nw} override each choice. With \p{output\_sampling} = \code{log} the grid is uniform in $\log_{10}\lambda$, and with \code{native} no resampling is done: the spectra keep their pixels and a wavelength map is attached instead. With \p{save\_wave\_ext}, the stage also writes \code{<frame>\_wavemap.fits}, every fiber's solution evaluated at every detector pixel (fibers $\times$ pixels, in \AA), whatever the sampling.
+
+With \p{flux\_conserve}, each spectrum is rebinned by integrating its cumulative counts between the output pixel edges, so the counts in any wavelength interval are preserved. Otherwise the flux is sampled at the output centres with the kernel \p{interp} (\code{linear}, \code{poly3}, \code{poly5}, \code{spline3}, or a Lanczos-windowed \code{sinc} of \p{nsinc} points), which resamples the count per pixel without rescaling by the change of pixel width. The variance is passed through the same operator as the flux. For the rebinning this sums the variance with the overlap fractions $w$ rather than with $w^2$, and neither route records the covariance that resampling introduces between neighbouring output pixels.
+
+
+\begin{measured}The practice reduction uses the Xe arc, \p{cdelt} <<practice:wavecal.cdelt>>, \p{wmin}--\p{wmax} <<practice:wavecal.wmin>>--<<practice:wavecal.wmax>>\,\AA{} and Legendre solutions. With \code{rascal}, the reference fiber matches <<wave2/order/3/ref_lines|d>> lines at order 3; the spacing method finds <<wave2/ident/spacing/ref_lines|d>> (reference rms <<wave2/ident/spacing/ref_rms|f2>>\,\AA{}), which a cubic passes through exactly, leaving the per-fiber fits no residual to judge them by. The median per-fiber rms is <<wave2/order/1/rms_med|f3>>\,\AA{} at order 1, <<wave2/order/2/rms_med|f3>> at 2, <<wave2/order/3/rms_med|f3>> at 3, <<wave2/order/4/rms_med|f3>> at 4, <<wave2/order/5/rms_med|f3>> at 5 and <<wave2/order/7/rms_med|f3>> at 7, with a median of <<wave2/order/3/lines_med|d>> lines per fiber. The rms of a least-squares fit decreases as parameters are added; scaled by $\sqrt{n/(n-k-1)}$ for $n$ lines and order $k$, the estimate of the per-line scatter is <<wave2/order/2/rms_dof|f3>>, <<wave2/order/3/rms_dof|f3>>, <<wave2/order/4/rms_dof|f3>>, <<wave2/order/5/rms_dof|f3>> and <<wave2/order/7/rms_dof|f3>>\,\AA{} for orders 2, 3, 4, 5 and 7, lowest at order 4. At order 6, RANSAC finds no consensus (a sampling bin of the seven holds no candidate), and the stage falls back to the spacing method. Comparing every fiber directly with the reference instead of walking from neighbour to neighbour gives a median rms of <<wave2/reid/refit direct/rms_med|f3>>\,\AA{} with at least <<wave2/reid/refit direct/lines_min|d>> lines per fiber (walk: <<wave2/reid/refit traced/rms_med|f3>>\,\AA{}, at least <<wave2/reid/refit traced/lines_min|d>> lines); this arc has a small shift along the slit, and both routes succeed. For the resampling, the flux of the OH line at 6923\,\AA{} in the sky fibers, relative to the flux-conserving rebin, is <<wave/resample/linear/line_rel|f3>> with linear interpolation, <<wave/resample/spline3/line_rel|f3>> with \code{spline3} and <<wave/resample/sinc/line_rel|f3>> with \code{sinc}. The pixel-to-pixel scatter of the resampled object fibers, relative to the propagated error, is <<wave/resample/flux-conserving/noise|f2>> for the rebin, <<wave/resample/linear/noise|f2>> for linear interpolation, <<wave/resample/spline3/noise|f2>> for \code{spline3} and <<wave/resample/sinc/noise|f2>> for \code{sinc}: the lower-order operators smooth the noise more, which the propagated variance does not record (see also Section~\ref{sec:extract} on the correlation already present in the input frames).\end{measured}
+
+\begin{figure}[!htb]\centering\includegraphics[width=0.56\textwidth]{fig/wave.pdf}
+\caption{Dispersion solutions of the practice arc against the order: median per-fiber rms and the same rms scaled for the degrees of freedom, which estimates the per-line scatter.}\label{fig:wave}\end{figure}
+
+\subsection{Parameters in detail}
+
+%%PARAMS:wavecal%%
+

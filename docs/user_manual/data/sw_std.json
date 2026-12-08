@@ -1,0 +1,173 @@
+{
+ "alpha": {
+  "1.5": {
+   "rel": 1.0,
+   "fwhm": 1.133,
+   "nstar": 12,
+   "radius": 2.748,
+   "noise": 0.3054,
+   "apcor": 1.467
+  },
+  "3.0": {
+   "rel": 1.0,
+   "fwhm": 1.133,
+   "nstar": 12,
+   "radius": 2.748,
+   "noise": 0.3054,
+   "apcor": 1.467
+  },
+  "5.0": {
+   "rel": 1.0507,
+   "fwhm": 1.225,
+   "nstar": 22,
+   "radius": 3.962,
+   "noise": 0.3711,
+   "apcor": 1.374
+  },
+  "8.2": {
+   "rel": 0.9905,
+   "fwhm": 1.078,
+   "nstar": 56,
+   "radius": 6.498,
+   "noise": 1.1893,
+   "apcor": 1.399
+  },
+  "12.0": {
+   "rel": 0.7134,
+   "fwhm": 1.097,
+   "nstar": 112,
+   "radius": 9.509,
+   "noise": 4.0484,
+   "apcor": 1.373
+  },
+  "16.0": {
+   "rel": -0.1346,
+   "fwhm": 1.042,
+   "nstar": 174,
+   "radius": 12.678,
+   "noise": -42.6614,
+   "apcor": 1.409
+  }
+ },
+ "est": {
+  "aperture": {
+   "rel": 1.0,
+   "fwhm": 1.133,
+   "nstar": 12,
+   "radius": 2.748,
+   "noise": 0.3054,
+   "apcor": 1.467
+  },
+  "model": {
+   "rel": 0.9472,
+   "fwhm": 1.133,
+   "nstar": 12,
+   "radius": 2.748,
+   "noise": 0.1925,
+   "apcor": null
+  }
+ },
+ "fix": {
+  "True": {
+   "rel": 1.0197,
+   "fwhm": 1.02,
+   "nstar": 12,
+   "radius": 2.748,
+   "noise": 0.3197,
+   "apcor": 1.536
+  },
+  "False": {
+   "rel": 1.0,
+   "fwhm": 1.133,
+   "nstar": 12,
+   "radius": 2.748,
+   "noise": 0.3054,
+   "apcor": 1.467
+  }
+ },
+ "bins": {
+  "10": {
+   "rel": 1.0156,
+   "fwhm": 1.135,
+   "nstar": 12,
+   "radius": 2.748,
+   "noise": 0.3008,
+   "apcor": 1.47
+  },
+  "31": {
+   "rel": 1.0,
+   "fwhm": 1.133,
+   "nstar": 12,
+   "radius": 2.748,
+   "noise": 0.3054,
+   "apcor": 1.467
+  },
+  "60": {
+   "rel": 1.0195,
+   "fwhm": 1.08,
+   "nstar": 12,
+   "radius": 2.748,
+   "noise": 0.3012,
+   "apcor": 1.483
+  }
+ },
+ "beta": {
+  "2.0": {
+   "rel": 1.0,
+   "fwhm": 1.133,
+   "nstar": 12,
+   "radius": 2.748,
+   "noise": 0.3054,
+   "apcor": 1.467
+  },
+  "2.5": {
+   "rel": 0.8892,
+   "fwhm": 1.155,
+   "nstar": 12,
+   "radius": 3.163,
+   "noise": 0.3169,
+   "apcor": 1.405
+  },
+  "3.5": {
+   "rel": 0.6772,
+   "fwhm": 1.315,
+   "nstar": 27,
+   "radius": 4.547,
+   "noise": 0.7636,
+   "apcor": 1.285
+  }
+ },
+ "sum": {
+  "1.0": {
+   "n": 3,
+   "rel": 0.5,
+   "noise": 0.1293,
+   "prop": 0.1997
+  },
+  "2.0": {
+   "n": 12,
+   "rel": 0.5506,
+   "noise": 0.3843,
+   "prop": 0.3433
+  },
+  "3.0": {
+   "n": 28,
+   "rel": 0.4321,
+   "noise": 0.753,
+   "prop": 0.6452
+  }
+ },
+ "delivered": {
+  "alpha_multiple": 3.0,
+  "fix_fwhm": false,
+  "estimator": "aperture",
+  "n_bins": 31,
+  "fwhm": 1.133,
+  "nstar": 12,
+  "radius": 2.748,
+  "noise": 0.3054,
+  "apcor": 1.467
+ },
+ "pitch": 1.585,
+ "alpha_arcsec": 0.88
+}

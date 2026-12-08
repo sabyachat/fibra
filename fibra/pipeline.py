@@ -25,6 +25,7 @@ from . import qa as _qa
 STAGE_META = {
     "detproc":  ("image",    "_proc",    "img"),
     "cosrem":   ("image",    "_cr",      "img"),
+    "traceflex":("image",    "_tflex",   "img"),
     "extract":  ("rss",      "_rss",     "rss"),
     "flatfield":("rss",      "_ff",      "rss"),
     "wavecal":  ("rss",      "_wcal",    "rss"),
@@ -91,7 +92,33 @@ def _process_detproc(ctx, image):
         overscan_region=p.overscan_region, overscan_axis=p.overscan_axis,
         trim_region=p.trim_region, bias=bias, dark=dark,
         dark_exptime=(p.dark_exptime or None), bpm=bpm, apply_gain=p.apply_gain,
-        orient=getattr(p, "orient", "none"))
+        orient=getattr(p, "orient", "none"), **_chip_gap_kwargs(ctx))
+
+
+def _chip_gap_kwargs(ctx):
+    """Chip-gap settings for detproc: ``detproc.chip_gaps`` / ``chip_gap_pad``
+    when set, otherwise the instrument description."""
+    p, spec = ctx.cfg.detproc, ctx.spec
+    raw = str(getattr(p, "chip_gaps", "") or "").strip()
+    if not raw:
+        gaps = getattr(spec, "chip_gaps", None)
+    elif raw.lower() in ("none", "off", "no"):
+        gaps = None
+    elif raw.lower() == "auto":
+        gaps = "auto"
+    else:
+        gaps = []
+        for tok in raw.replace(";", ",").split(","):
+            tok = tok.strip()
+            if not tok:
+                continue
+            a, b = tok.split("-")
+            gaps.append([float(a), float(b)])
+    pad = int(getattr(p, "chip_gap_pad", -1))
+    if pad < 0:
+        pad = int(getattr(spec, "chip_gap_pad", 2) or 0)
+    return dict(chip_gaps=gaps, chip_gap_axis=int(getattr(spec, "chip_gap_axis", 1) or 1),
+                chip_gap_pad=pad, binning_keyword=str(getattr(spec, "binning_keyword", "CCDSUM")))
 
 
 def _detproc(ctx):
@@ -140,11 +167,13 @@ def _profile_frame_model(ctx):
 
 
 def wing_params(cfg, spec):
-    """The Lorentzian wing of the trace profile (SMI Paper II): f_l (wing peak /
-    core peak) and gamma (rows) from ``extract.wing_fl`` / ``extract.wing_gamma``
-    when set, otherwise from the instrument description (``wing_fl``,
-    ``wing_gamma``). Returns (f_l, gamma, source); 0 where neither gives a
-    value. Pinhole data are never used."""
+    """A fixed Lorentzian wing (SMI Paper II form): f_l (wing peak / core peak)
+    and gamma (rows) from ``extract.wing_fl`` / ``extract.wing_gamma`` when
+    set, otherwise from the instrument description (``wing_fl``,
+    ``wing_gamma``). Used only by ``extract.joint_wings: fixed`` and as the
+    fallback of ``profile: flat+wings`` when no flat can be fitted; by default
+    the wing is fitted on the flat. Returns (f_l, gamma, source); 0 where
+    neither gives a value. Pinhole data are never used."""
     p = cfg.extract
     fl_c = float(getattr(p, "wing_fl", 0.0) or 0.0)
     g_c = float(getattr(p, "wing_gamma", 0.0) or 0.0)
@@ -162,9 +191,11 @@ def profile_model_for(ctx, coeffs, ncol):
     """Measured cross-dispersion profiles for the optimal and legacy joint
     methods (``extract.profile``): None for ``gaussian`` (the fixed
     ``extract.fwhm``); for ``flat`` each fiber's Gaussian core per column from
-    the trace flat; for ``flat+wings`` that core plus the Lorentzian wing of the
-    instrument description (:func:`wing_params`; SMI Paper II: f_l 0.03, gamma
-    13 rows for SMI-300), in the profile's form (1 - eta) G + eta L with
+    the trace flat; for ``flat+wings`` that core plus each fiber's Lorentzian
+    wing (f_l, gamma) fitted on the same flat by the whole-slit model of the
+    joint method (:func:`joint_model_for`, following ``extract.joint_wings``;
+    the instrument description's wing only with ``joint_wings: fixed`` or when
+    no flat can be fitted), in the profile's form (1 - eta) G + eta L with
     eta = f_l / (1 + f_l). Pinhole data are never used. ``ctx`` needs cfg,
     spec, out and ext."""
     p = ctx.cfg.extract
@@ -179,8 +210,29 @@ def profile_model_for(ctx, coeffs, ncol):
     nf = len(coeffs)
     pm = dict(kind=kind, sigma=S, dmu=M, eta=np.zeros(nf), gamma=np.ones(nf))
     if kind == "flat+wings":
+        gm = None
+        if _joint_wings_source(ctx.cfg) != "none":
+            try:
+                gm = joint_model_for(ctx, flat_coeffs=coeffs, verbose=True)
+            except Exception as e:
+                print(f"[extract] profile flat+wings: the wing could not be fitted on the flat ({e})")
+                gm = None
+        if gm is not None and gm.nfib != nf:
+            print(f"[extract] profile flat+wings: the flat's profile model has {gm.nfib} traces, "
+                  f"the trace {nf}; not used")
+            gm = None
         fl, g, src = wing_params(ctx.cfg, ctx.spec)
-        if fl > 0 and g > 0:
+        if gm is not None:
+            cols = np.asarray(gm.cuts.get("columns", [ncol // 2]), int)
+            _, _, flm, gmm = gm.params(cols)
+            flt = np.median(flm, axis=1); gt = np.median(gmm, axis=1)
+            pm["eta"] = flt / (1.0 + flt)
+            pm["gamma"] = gt
+            pm["wing_source"] = f"flat ({gm.wings} wings)"
+            print(f"[extract] profile flat+wings: Lorentzian wing of every fiber from the flat "
+                  f"({gm.wings} wings): f_l median {np.median(flt):.4f} (eta "
+                  f"{np.median(pm['eta']):.4f}), gamma median {np.median(gt):.1f} rows")
+        elif fl > 0 and g > 0:
             pm["eta"] = np.full(nf, fl / (1.0 + fl))
             pm["gamma"] = np.full(nf, g)
             print(f"[extract] profile flat+wings: Lorentzian wing f_l {fl:g} (eta {fl / (1 + fl):.4f}), "
@@ -254,7 +306,7 @@ def _flat_trace(ctx, flat_img=None):
     return ctx._flat_coeffs
 
 
-def joint_model_for(ctx, *, flat_img=None, flat_coeffs=None, verbose=True):
+def joint_model_for(ctx, *, flat_img=None, flat_coeffs=None, verbose=True, light=False):
     """The Gaussian + Lorentzian profile model of every trace (SMI Paper II),
     calibrated on the trace flat (``extract.trace_flat`` or
     ``flatnorm.flat_path``): core width and centre per trace from the flat, the
@@ -263,9 +315,14 @@ def joint_model_for(ctx, *, flat_img=None, flat_coeffs=None, verbose=True):
     joint_glprofile.npz (rebuilt when the flat, the trace or a joint_* setting
     changes) with a QA plot joint_glprofile_qa.png. Returns
     None when there is no flat. ``flat_img`` / ``flat_coeffs`` override the
-    configured flat (the extract window passes its own)."""
-    if flat_img is None and getattr(ctx, "_glmodel", None) is not None:
+    configured flat (the extract window passes its own). ``light``: a lighter
+    model from ``traceflex.ncuts`` cuts and a Legendre order of at most 2
+    along the dispersion, cached separately as joint_glprofile_light.npz; the
+    trace-flexure stage uses it when the extraction is not joint."""
+    if flat_img is None and not light and getattr(ctx, "_glmodel", None) is not None:
         return ctx._glmodel
+    if flat_img is None and light and getattr(ctx, "_glmodel_light", None) is not None:
+        return ctx._glmodel_light
     import hashlib
     from .containers import Image2D
     from .core import glcomb as gc
@@ -284,9 +341,15 @@ def joint_model_for(ctx, *, flat_img=None, flat_coeffs=None, verbose=True):
         h.update(np.ascontiguousarray(np.asarray(flat_img.data, np.float32)).tobytes())
     keys = ("joint_wings", "wing_fl", "wing_gamma", "joint_segment", "joint_ncuts",
             "joint_cut_half", "joint_order", "joint_reach", "joint_wing_floor",
-            "joint_background", "joint_slit_order", "joint_halo", "joint_halo_q")
+            "joint_background", "joint_slit_order", "joint_halo", "joint_halo_q", "joint_core")
+    ncuts = int(p.joint_ncuts)
+    jorder = int(p.joint_order)
+    if light:
+        ncuts = int(getattr(getattr(ctx.cfg, "traceflex", None), "ncuts", 3) or 3)
+        jorder = min(jorder, 2)
     h.update(repr([getattr(p, k, None) for k in keys] + [wings, p.bg2d_anchors,
-                                                         wing_params(ctx.cfg, ctx.spec)[:2]]).encode())
+                                                         wing_params(ctx.cfg, ctx.spec)[:2],
+                                                         light, ncuts, jorder]).encode())
     if flat_img is None:
         flat_img = _process_detproc(ctx, Image2D.read(path, ext=ctx.ext))
     if flat_coeffs is None:
@@ -294,7 +357,7 @@ def joint_model_for(ctx, *, flat_img=None, flat_coeffs=None, verbose=True):
     h.update(np.asarray(flat_coeffs, float).tobytes())
     key = h.hexdigest()[:16]
     os.makedirs(ctx.out, exist_ok=True)
-    cache = os.path.join(ctx.out, "joint_glprofile.npz")
+    cache = os.path.join(ctx.out, "joint_glprofile_light.npz" if light else "joint_glprofile.npz")
     kfile = cache + ".key"
     if os.path.exists(cache) and os.path.exists(kfile) and open(kfile).read().strip() == key:
         model = gc.GLModel.load(cache)
@@ -329,31 +392,36 @@ def joint_model_for(ctx, *, flat_img=None, flat_coeffs=None, verbose=True):
                   "fit at the middle cut is in joint_glprofile_qa.png")
         if verbose:
             print(f"[extract] joint G+L: calibrating the profile of {len(flat_coeffs)} traces on "
-                  f"{os.path.basename(path) or 'the flat'} ({int(p.joint_ncuts)} cuts, groups of "
+                  f"{os.path.basename(path) or 'the flat'} ({ncuts} cuts, groups of "
                   f"{int(p.joint_segment)}, wings {wings})")
         model = gc.fit_flat(data, flat_coeffs, segment=int(p.joint_segment),
-                            ncuts=int(p.joint_ncuts), half=int(p.joint_cut_half),
-                            order=int(p.joint_order),
+                            ncuts=ncuts, half=int(p.joint_cut_half),
+                            order=jorder,
                             wings=wings,
                             fixed_wings=fixed, reach=float(p.joint_reach or 0.0),
                             wing_floor=float(p.joint_wing_floor), mask=flat_img.mask,
                             source=path, verbose=verbose,
                             slit_order=int(getattr(p, "joint_slit_order", 2)),
                             halo=bool(getattr(p, "joint_halo", True)),
-                            halo_q=float(getattr(p, "joint_halo_q", 0.53)))
+                            halo_q=float(getattr(p, "joint_halo_q", 0.53)),
+                            core=str(getattr(p, "joint_core", "auto") or "auto"))
         model.wings = wings
         try:
             model.save(cache)
             with open(kfile, "w") as fh:
                 fh.write(key)
-            qa = gc.save_qa(model, os.path.join(ctx.out, "joint_glprofile_qa.png"))
+            qa = gc.save_qa(model, os.path.join(ctx.out, "joint_glprofile_light_qa.png" if light
+                                                else "joint_glprofile_qa.png"))
             if verbose and qa:
                 print(f"[extract] joint G+L: profile model -> {os.path.basename(cache)}, "
                       f"QA -> {os.path.basename(qa)}")
         except Exception as e:
             print(f"[extract] joint G+L: profile model not saved ({e})")
     if path:
-        ctx._glmodel = model
+        if light:
+            ctx._glmodel_light = model
+        else:
+            ctx._glmodel = model
     return model
 
 
@@ -744,6 +812,230 @@ def _cosrem(ctx):
     return ctx.img
 
 
+def _flat_image(ctx):
+    """The detproc'd trace flat (the flat that calibrates the profile model),
+    cached on the context; None when there is none."""
+    if getattr(ctx, "_flat_img_cache", None) is not None:
+        return ctx._flat_img_cache
+    from .containers import Image2D
+    path = _flat_source_path(ctx.cfg)
+    if not path or not os.path.exists(path):
+        return None
+    ctx._flat_img_cache = _process_detproc(ctx, Image2D.read(path, ext=ctx.ext))
+    return ctx._flat_img_cache
+
+
+def _ask_yes_no(prompt: str):
+    """True/False from the terminal; None without one (or on no answer)."""
+    import sys as _sys
+    try:
+        if not (_sys.stdin and _sys.stdin.isatty()):
+            return None
+        ans = input(prompt).strip().lower()
+    except (EOFError, OSError):
+        return None
+    if ans in ("y", "yes"):
+        return True
+    if ans in ("n", "no", ""):
+        return False
+    return None
+
+
+def _traceflex(ctx):
+    """Trace flexure, before extraction: the offset of this frame's traces from
+    the flat traces and each fiber's profile width, measured on the sky lines
+    with the profile model of the flat (:mod:`fibra.core.tracereg`). Reports
+    the offset and the cross-talk the flat model predicts at that offset,
+    decides (or asks) whether to correct it (``traceflex.apply``) and flags
+    fibers whose width change exceeds the tolerable one. The result goes into
+    the frame's header (TRREG*, TRWID*), its history and
+    ``<frame>_tracereg.csv``; ``extract`` moves the science traces by the
+    offset when TRREGAPP is set. The image is not resampled, and the flat
+    keeps its own traces."""
+    p = ctx.cfg.traceflex
+    if not bool(getattr(p, "enable", True)):
+        return ctx.img
+    mode = str(getattr(p, "apply", "ask") or "ask").strip().lower()
+    if mode not in ("ask", "auto", "yes", "no"):
+        raise ValueError(f"traceflex.apply {mode!r}: use ask | auto | yes | no")
+    from .core import tracereg as tr
+    ctx.coeffs = _ensure_trace(ctx)
+    coeffs = ctx.coeffs
+    glm = getattr(ctx, "_reg_model", None)
+    if glm is None:
+        try:
+            joint = _joint_gl_on(ctx.cfg.extract)
+            print("[traceflex] profile model of the flat (built once, then cached) ...")
+            glm = joint_model_for(ctx, flat_coeffs=coeffs, verbose=True, light=not joint)
+        except Exception as e:
+            print(f"[traceflex] no profile model of the flat ({e}); trace offset not measured")
+            glm = None
+    if glm is None or len(glm) != len(coeffs):
+        print("[traceflex] trace offset not measured: needs the profile model of the flat "
+              "(extract.trace_flat or flatnorm.flat_path, traced like the science)")
+        return ctx.img
+    ctx._reg_model = glm
+    pe = ctx.cfg.extract
+    r = tr.measure(ctx.img, coeffs, glm, nlines=int(getattr(p, "nlines", 10)),
+                   flat_image=_flat_image(ctx))
+    rec = dict(n_lines=r["n_lines"], offset=r["offset"], offset_err=r["offset_err"],
+               applied=False, decision="none", effect=None, width_ratio=r["width_ratio"],
+               width_tol=None, flagged=np.array([], int))
+    if r["offset"] is None:
+        print(f"[traceflex] {ctx.name}: no sky lines found; trace offset and widths not measured")
+        rec["decision"] = "no sky lines"
+        ctx.img = _record_traceflex(ctx, ctx.img, rec)
+        return ctx.img
+    meth = str(pe.method)
+    meth = "joint" if meth == "joint" else ("optimal" if meth == "optimal" else "boxcar")
+    lo, hi = float(pe.lower), float(pe.upper)
+    xt = tr.expected_crosstalk(glm, coeffs, method=meth, offset=r["offset"], lower=lo, upper=hi)
+    eff = tr.effect(xt)
+    rec["effect"] = eff
+    err = f" +- {r['offset_err']:.3f}" if r["offset_err"] is not None else ""
+    nb = np.max(np.abs(xt["leak"][np.abs(xt["k"]) == 1] - xt["leak0"][np.abs(xt["k"]) == 1]))
+    print(f"[traceflex] {ctx.name}: traces offset {r['offset']:+.3f}{err} rows from the flat "
+          f"(median of {r['per_column'].size} sky lines). Expected from the flat model at this "
+          f"offset ({meth}): the nearest neighbours' light changes by {100 * nb:.2f}% of the "
+          f"fiber's flux and its own flux by {100 * xt['own']:+.2f}%")
+    thr = float(getattr(p, "threshold", 0.005))
+    do, how = False, mode
+    if mode == "yes":
+        do = True
+    elif mode == "auto":
+        do = eff > thr
+    elif mode == "ask":
+        ans = _ask_yes_no(f"[traceflex] correct {ctx.name} by {r['offset']:+.3f} rows? [y/N] ")
+        if ans is None:
+            do, how = eff > thr, "auto (no terminal to ask)"
+        else:
+            do, how = ans, "user"
+    rec.update(applied=bool(do), decision=how)
+    print(f"[traceflex] {ctx.name}: {'corrected' if do else 'not corrected'} ({how}"
+          f"{'; threshold %.2f%%' % (100 * thr) if how.startswith('auto') else ''})")
+    # width (defocus) check: measured, not modelled; flag beyond the tolerable change
+    tol = float(getattr(p, "width_tolerance", 0.01))
+    wtol = tr.tolerable_width(glm, coeffs, method=meth, tol=tol, lower=lo, upper=hi)
+    wr = r["width_ratio"]
+    we = np.asarray(r.get("width_err", np.full(wr.shape, np.nan)), float)
+    fin = np.isfinite(wr)
+    # beyond the tolerable change by more than twice the measurement error
+    flagged = np.where(fin & np.isfinite(we) & (np.abs(wr - 1.0) - 2.0 * we > wtol))[0]
+    rec["width_err"] = we
+    rec.update(width_tol=wtol, flagged=flagged)
+    if not fin.any():
+        print(f"[traceflex] {ctx.name}: profile widths not measured (the sky lines are too faint "
+              f"in every fiber); tolerable change +-{100 * wtol:.1f}% (effect {100 * tol:.1f}% on {meth})")
+        ctx.img = _record_traceflex(ctx, ctx.img, rec)
+        return ctx.img
+    med = float(np.nanmedian(wr))
+    print(f"[traceflex] {ctx.name}: profile width / flat width median {med:.3f} over {int(fin.sum())} "
+          f"fibers (median error {100 * float(np.nanmedian(we)) if np.isfinite(we).any() else float('nan'):.1f}%); "
+          f"tolerable change +-{100 * wtol:.1f}% (effect {100 * tol:.1f}% on {meth}), flagged beyond it "
+          f"by more than twice the error"
+          + (f"; {flagged.size} fiber(s) beyond it: "
+             + ", ".join(f"{i + 1} ({wr[i]:.2f})" for i in flagged[:15])
+             + (" ..." if flagged.size > 15 else "")
+             + " -- exclude them ('fiber, exclude') or shrink their apertures in "
+               "extract.aperture_file" if flagged.size else ""))
+    ctx.img = _record_traceflex(ctx, ctx.img, rec)
+    return ctx.img
+
+
+def _applied_shift(img):
+    """The trace shift the traceflex stage asks the extraction to apply (0 when none)."""
+    h = getattr(img, "header", None)
+    try:
+        if h is not None and bool(h.get("TRREGAPP", False)) and "TRREGOFF" in h:
+            return float(h["TRREGOFF"])
+    except (TypeError, ValueError):
+        pass
+    return 0.0
+
+
+def _registered_coeffs(ctx, coeffs):
+    """The traces to extract this frame with: the trace solution moved by the
+    offset the traceflex stage measured, when it decided to correct it."""
+    h = getattr(ctx.img, "header", None)
+    try:
+        if h is not None and bool(h.get("TRREGAPP", False)) and "TRREGOFF" in h:
+            off = float(h["TRREGOFF"])
+            out = np.asarray(coeffs, float).copy()
+            out[:, -1] += off
+            print(f"[extract] traces moved by {off:+.3f} rows (trace flexure, traceflex stage)")
+            return out
+    except (TypeError, ValueError):
+        pass
+    return coeffs
+
+
+def _record_traceflex(ctx, prod, rec):
+    """Header cards, history line and the per-fiber QA table of the trace
+    flexure measurement and width check, on ``prod`` (the frame's image)."""
+    if rec is None or prod is None:
+        return prod
+    h = prod.header
+    try:
+        h["TRREGN"] = (int(rec["n_lines"]), "sky lines used for trace flexure")
+        if rec["offset"] is not None:
+            h["TRREGOFF"] = (round(float(rec["offset"]), 4), "trace offset from flat (rows)")
+            if rec["offset_err"] is not None:
+                h["TRREGERR"] = (round(float(rec["offset_err"]), 4), "trace offset error (rows)")
+            h["TRREGXT"] = (round(float(rec["effect"]), 5), "expected cross-talk change")
+        h["TRREGAPP"] = (bool(rec["applied"]), "trace offset corrected")
+        h["TRREGHOW"] = (str(rec["decision"])[:40], "trace flexure decision")
+        if rec["width_tol"] is not None:
+            wr = rec["width_ratio"]
+            h["TRWIDMED"] = (round(float(np.nanmedian(wr)), 4), "median profile width / flat")
+            h["TRWIDTOL"] = (round(float(rec["width_tol"]), 4), "tolerable width change")
+            h["TRWIDNFL"] = (int(rec["flagged"].size), "fibers beyond tolerable width")
+            if rec["flagged"].size:
+                h["TRWIDFL"] = (",".join(str(i + 1) for i in rec["flagged"])[:50],
+                                "width-flagged fibers")
+    except Exception:
+        pass
+    off = rec["offset"]
+    prod = prod.log("trace flexure: "
+                  + ("no sky lines" if off is None else
+                     f"offset {off:+.3f} rows from {rec['n_lines']} sky lines, expected cross-talk "
+                     f"change {100 * rec['effect']:.2f}%, {'corrected' if rec['applied'] else 'not corrected'}"
+                     f" ({rec['decision']}); width check: {rec['flagged'].size} fiber(s) beyond "
+                     f"+-{100 * (rec['width_tol'] or 0):.1f}%"))
+    if off is not None:
+        try:
+            path = os.path.join(ctx.out, f"{ctx.name}_tracereg.csv")
+            with open(path, "w") as fh:
+                fh.write(f"# fibra trace flexure of {ctx.name}: offset {off:+.4f} rows, "
+                         f"corrected {rec['applied']} ({rec['decision']}); tolerable width change "
+                         f"{rec['width_tol']:.4f}\n")
+                fh.write("fiber,width_ratio,width_err,flagged\n")
+                fl = set(int(i) for i in rec["flagged"])
+                we = rec.get("width_err")
+                for i, w in enumerate(rec["width_ratio"]):
+                    e = float(we[i]) if we is not None else float("nan")
+                    fh.write(f"{i + 1},{w:.4f},{e:.4f},{int(i in fl)}\n")
+        except Exception as e:
+            print(f"[traceflex] QA table not written ({e})")
+    return prod
+
+
+def _apply_exclusions(rss, apset):
+    """Mask the fibers excluded in the aperture table."""
+    ex = sorted(getattr(apset, "excluded", ()) or ())
+    if not ex or rss is None:
+        return rss
+    nf = rss.flux.shape[0]
+    m = np.zeros(rss.flux.shape, bool) if rss.mask is None else np.asarray(rss.mask, bool).copy()
+    ex = [i for i in ex if 0 <= i < nf]
+    m[ex, :] = True
+    rss.mask = m
+    try:
+        rss.header["EXCLFIB"] = (",".join(str(i + 1) for i in ex)[:50], "excluded fibers")
+    except Exception:
+        pass
+    return rss.log(f"excluded fibers (aperture table): {', '.join(str(i + 1) for i in ex)}")
+
+
 def _extract(ctx):
     from .core import extract as cext
     p = ctx.cfg.extract
@@ -763,7 +1055,8 @@ def _extract(ctx):
                              f"science trace {len(ctx.coeffs)}; trace from the flat "
                              f"(extract.trace_source: flat) or fix the trace detection")
     pmodel = None if glm is not None else profile_model_for(ctx, ctx.coeffs, ctx.img.data.shape[1])
-    ctx.rss = cext.extract_fibres(ctx.img, ctx.coeffs, method=p.method, lower=p.lower,
+    sci_coeffs = _registered_coeffs(ctx, ctx.coeffs)
+    ctx.rss = cext.extract_fibres(ctx.img, sci_coeffs, method=p.method, lower=p.lower,
                                   upper=p.upper, clip_neighbours=p.clip_neighbours,
                                   fwhm=p.fwhm, neighbours=p.neighbours,
                                   gain=gain, read_noise=rdnoise, profile_model=pmodel,
@@ -780,7 +1073,12 @@ def _extract(ctx):
         ctx._xt_noted = True
         print("[extract] cross-talk correction not applied to the science: the joint extraction "
               "already deconvolves the neighbours (crosstalk.pinhole is ignored)")
-    ctx.rss = _post_extract(ctx, ctx.rss, ctx.coeffs, apset, aploss, crosstalk=not is_joint)
+    ctx.rss = _post_extract(ctx, ctx.rss, sci_coeffs, apset, aploss, crosstalk=not is_joint)
+    ctx.rss = _apply_exclusions(ctx.rss, apset)
+    try:                           # the trace shift used, so a reused product can be checked
+        ctx.rss.header["TRSHIFT"] = (round(_applied_shift(ctx.img), 4), "trace shift used (rows)")
+    except Exception:
+        pass
     _write_aperture_fractions(ctx, ctx.rss, ctx.name)
     if glm is not None:
         _write_joint_diag(ctx, ctx.rss, ctx.name)
@@ -1188,6 +1486,12 @@ def _telluric(ctx):
                                         transmission_path=tp.transmission_path,
                                         fit_order=tp.fit_order, floor=tp.floor,
                                         sky_bridge=tp.sky_bridge,
+                                        airmass_scaling=bool(getattr(tp, "airmass_scaling", True)),
+                                        beta_o2=float(getattr(tp, "beta_o2", 0.55)),
+                                        beta_h2o=float(getattr(tp, "beta_h2o", 0.60)),
+                                        fit_water=bool(getattr(tp, "fit_water", False)),
+                                        airmass_keyword=str(getattr(tp, "airmass_keyword", "AIRMASS")),
+                                        file_airmass=float(getattr(tp, "file_airmass", 0.0) or 0.0),
                                         bands=([tuple(b) for b in tp.bands] if getattr(tp, "bands", None)
                                                else ctel.DEFAULT_BANDS))
         return ctx.rss
@@ -1234,7 +1538,7 @@ def _cube(ctx):
 
 STAGE_FUNCS: Dict[str, Callable] = {
     "detproc": _detproc, "cosrem": _cosrem, "extract": _extract, "wavecal": _wavecal,
-    "flexure": _flexure, "flatfield": _flatfield, "skysub": _skysub,
+    "flexure": _flexure, "flatfield": _flatfield, "skysub": _skysub, "traceflex": _traceflex,
     "stdcor": _stdcor, "fluxcal": _fluxcal, "telluric": _telluric, "cube": _cube,
 }
 
@@ -1986,7 +2290,26 @@ def run_pipeline(cfg, spec, fm, frames, stages, out, *, ext=0, arc=None, std=Non
             _load_into_ctx(ctx, plan["seed_stage"], store)
             if plan.get("seed_note"):
                 emit("stage_seed", frame=name, note=plan["seed_note"])
+        recompute = False
         for stage, action in plan["actions"]:
+            if action == "reuse" and stage == "extract" and ctx.img is not None:
+                # the trace-flexure decision can differ between runs with the same
+                # parameters (traceflex.apply: ask, or the stage rerun alone): a
+                # cached extraction made with another trace shift is not reused
+                want = _applied_shift(ctx.img)
+                try:
+                    from astropy.io import fits as _fits
+                    _h = _fits.getheader(store.get(name, "extract")["path"], 0)
+                    _old = float(_h["TRSHIFT"]) if "TRSHIFT" in _h else None
+                except Exception:
+                    _old = None
+                if _old is None or abs(_old - want) > 1e-4:
+                    emit("warn", msg=f"{name}: the cached extraction used a trace shift of "
+                                     f"{'an unknown' if _old is None else f'{_old:+.4f}'} rows, the "
+                                     f"trace-flexure decision now {want:+.4f}; extracting again")
+                    recompute = True
+            if recompute and stage not in ("detproc", "cosrem", "traceflex"):
+                action = "compute"
             if action == "reuse":
                 prod = _load_into_ctx(ctx, stage, store)
                 emit("stage_reuse", frame=name, stage=stage)

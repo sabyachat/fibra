@@ -65,10 +65,11 @@ def test_profile_pixel_integral_and_norm():
     assert 0.03 / (1 + (r / 12.0) ** 2) == pytest.approx(2e-3, rel=1e-3)
 
 
-def test_wing_from_instrument_description():
-    """flat+wings and the joint fit's fixed wings take the Lorentzian wing from
-    the instrument description (SMI Paper II: f_l 0.03, gamma 13 rows for
-    SMI-300), overridable in the config; pinhole data are never read."""
+def test_wing_fitted_on_flat_not_instrument():
+    """flat+wings takes each fiber's Lorentzian wing from the whole-slit fit
+    of the flat; the instrument description's wing
+    (SMI Paper II demonstration: f_l 0.03, gamma 13 rows) is used only by
+    joint_wings: fixed, overridable in the config; pinhole data are never read."""
     from types import SimpleNamespace
     from fibra.config import ReductionConfig
     from fibra.instrument import get_spectrograph
@@ -84,7 +85,7 @@ def test_wing_from_instrument_description():
     generic = get_spectrograph("GENERIC")
     cfg2 = ReductionConfig()
     assert pl.wing_params(cfg2, generic)[:2] == (0.0, 0.0)
-    # flat+wings in the profile model: eta = f_l / (1 + f_l), from the instrument
+    # flat+wings in the profile model: eta = f_l / (1 + f_l), f_l and gamma from the flat
     F = sg.make_frames(nfib=NF, nx=60, seed=1, line_fibre=8)
     with tempfile.TemporaryDirectory() as d:
         fp = os.path.join(d, "flat.fits"); _write(fp, F["flat"])
@@ -92,13 +93,25 @@ def test_wing_from_instrument_description():
         cfg3.instrument = "smi"; cfg3.detproc.apply_gain = False
         cfg3.extract.method = "optimal"; cfg3.extract.profile = "flat+wings"
         cfg3.extract.trace_flat = fp
+        cfg3.extract.joint_ncuts = 3; cfg3.extract.joint_core = "gaussian"
         cfg3.crosstalk.pinhole = "/does/not/exist.fits"
         ctx = SimpleNamespace(cfg=cfg3, spec=spec, out=d, ext=0)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             pm = pl.profile_model_for(ctx, F["coeffs"], 60)
+        fl_t = np.median(F["fl"], axis=1); g_t = np.median(F["gamma"], axis=1)
+        live = np.ones(NF, bool); live[10] = False
+        fl_f = pm["eta"] / (1 - pm["eta"])
+        assert abs(np.median(fl_f[live] / fl_t[live]) - 1) < 0.3, np.median(fl_f / fl_t)
+        assert abs(np.median(pm["gamma"][live] / g_t[live]) - 1) < 0.3
+        assert not np.allclose(pm["eta"], 0.03 / 1.03)
+        assert "from the flat" in buf.getvalue()
+        # joint_wings fixed: the instrument description's wing
+        cfg3.extract.joint_wings = "fixed"
+        ctx = SimpleNamespace(cfg=cfg3, spec=spec, out=d, ext=0)
+        with contextlib.redirect_stdout(io.StringIO()):
+            pm = pl.profile_model_for(ctx, F["coeffs"], 60)
         assert np.allclose(pm["eta"], 0.03 / 1.03) and np.allclose(pm["gamma"], 13.0)
-        assert "instrument description" in buf.getvalue()
 
 
 def test_flat_cores(frames, model):
@@ -292,8 +305,7 @@ def test_legacy_joint_variance_is_inverse_diagonal(frames):
 def test_pipeline_legacy_joint_skips_crosstalk(frames):
     """With crosstalk.pinhole set for the boxcar cross-talk correction, a joint
     extraction must not get that correction on top, and the legacy joint's
-    flat+wings profile takes its wing from the instrument description, not the
-    pinhole."""
+    flat+wings profile takes its wing from the flat, not the pinhole."""
     from fibra.config import ReductionConfig
     from fibra.instrument import get_spectrograph
     from fibra import pipeline as pl
@@ -308,7 +320,9 @@ def test_pipeline_legacy_joint_skips_crosstalk(frames):
         cfg.extract.method = "joint"
         cfg.extract.joint_model = "legacy"
         cfg.extract.fwhm = 8.0
-        cfg.extract.profile = "flat+wings"            # wing from the instrument description
+        cfg.extract.profile = "flat+wings"            # wing from the whole-slit fit of the flat
+        cfg.extract.joint_ncuts = 3
+        cfg.extract.joint_core = "gaussian"
         cfg.extract.trace_source = "flat"
         cfg.extract.trace_flat = fp
         cfg.extract.n_fibers_target = NF
@@ -330,9 +344,9 @@ def test_pipeline_legacy_joint_skips_crosstalk(frames):
         finally:
             cxt.apply_crosstalk = orig
         assert "cross-talk correction not applied to the science" in buf.getvalue()
-        # flat+wings: the wing comes from the instrument description, never the pinhole
-        assert "f_l 0.03" in buf.getvalue() and "gamma 13 rows" in buf.getvalue()
-        assert "SMI instrument description" in buf.getvalue()
+        # flat+wings: the wing comes from the flat, never the pinhole
+        assert "wing of every fiber from the flat" in buf.getvalue()
+        assert "instrument description" not in buf.getvalue()
         assert not os.path.exists(os.path.join(out, "crosstalk_model.npz"))
         assert len(called) == 0                  # neither the joint science nor the joint flat
         assert "joint" not in rss.header.get("EXTRMETH", "")   # legacy joint: no gl header
@@ -415,3 +429,44 @@ def test_pipeline_extract_joint_gl(frames):
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
+
+
+def test_disc_core_recovers_flat_topped_profile():
+    """Flat-topped cores (fibre-face disc convolved with a Gaussian): the disc
+    core recovers r_d, sigma and the wing; a Gaussian core fitted to the same
+    cut leaves the shoulders to the wing and drives f_l toward zero."""
+    D = sg.make_disc_cut(nfib=NF)
+    live = np.ones(NF, bool); live[10] = False
+    d = gc.fit_cut_slit(D["prof"], D["cen"], pitch=14.0, core="disc")
+    assert abs(np.median(d["rd"] / D["rd"] - 1)) < 0.01
+    assert abs(np.median(d["sigma"][live] / D["sigma"][live] - 1)) < 0.02
+    assert abs(np.median(d["fl"] / D["fl"] - 1)) < 0.05
+    assert abs(np.median(d["gamma"] / D["gamma"] - 1)) < 0.05
+    assert d["rms"] < 1e-4
+    g = gc.fit_cut_slit(D["prof"], D["cen"], pitch=14.0, core="gaussian")
+    assert np.median(g["fl"]) < 0.3 * np.median(D["fl"])
+    assert g["rms"] > 30 * d["rms"]
+
+
+def test_disc_core_auto_and_extraction(tmp_path):
+    """core='auto' picks the disc core on a flat with flat-topped cores; the
+    joint extraction with it keeps the leak to the neighbours small and the
+    model round-trips through the npz."""
+    kw = dict(nfib=NF, nx=40, seed=0, line_fibre=LINE, disc_rd=5.0, line_col=20)
+    F = sg.make_frames(**kw)
+    C = sg.make_frames(noise=False, **kw)
+    C0 = sg.make_frames(noise=False, line_amp=0.0, **kw)
+    m = gc.fit_flat(F["flat"], F["coeffs"], ncuts=3, half=6, wings="flat", core="auto",
+                    verbose=False)
+    assert m.core == "disc" and m.c_rd is not None
+    ga, di = m.cuts["core_auto"]
+    assert di < 0.5 * ga
+    assert abs(np.median(m.disc([20])) / 5.0 - 1) < 0.05
+    img = lambda d: Image2D(data=d)
+    jx = lambda d: gc.extract_joint_gl(img(d), F["coeffs"], m, read_noise=3.0, verbose=False)
+    lj = _leaks(jx, C["sci"], C0["sci"])
+    assert np.max(np.abs(lj)) < 0.015, lj
+    p = str(tmp_path / "m.npz"); m.save(p)
+    m2 = gc.GLModel.load(p)
+    assert m2.core == "disc" and np.allclose(m2.c_rd, m.c_rd)
+    assert np.allclose(m2.disc([5, 30]), m.disc([5, 30]))

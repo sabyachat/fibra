@@ -1,0 +1,77 @@
+\appendix
+\renewcommand{\thesection}{\Alph{section}}
+
+\section{Every parameter}\label{app:params}
+
+All parameters of a fibra 0.2.8 configuration, with the default of a new configuration, the value in the practice configuration where it differs (science target; \p{stdcor} from the standard target; ``='' when equal, ``set'' for long values such as file paths or anchor lists), and fibra's own description, generated from the code.
+
+%%PARAMTABLES%%
+
+\section{Header keywords written by fibra}\label{app:keys}
+
+\begin{small}
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.27\textwidth}>{\raggedright\arraybackslash}p{0.13\textwidth}>{\raggedright\arraybackslash}p{0.53\textwidth}@{}}
+\toprule\textsf{keyword} & \textsf{stage} & \textsf{content}\\\midrule\endhead
+\code{FIBRKEY}, \code{FIBRSTG} & every & provenance key and the stage that wrote the product\\
+\code{BUNIT} & detproc, fluxcal & \code{electron} or \code{adu}; \code{erg/cm2/s/A} after flux calibration\\
+\code{FIBRVAR}, \code{FIBRVMOD} & detproc & variance created and its model\\
+\code{FIBRORNT} & detproc & reorientation applied\\
+\code{CHIPGAPS} & detproc & chip-gap ranges masked\\
+\code{TRREGN}, \code{TRREGOFF}, \code{TRREGERR} & traceflex & sky lines used; trace offset from the flat and its error (rows)\\
+\code{TRREGXT}, \code{TRREGAPP}, \code{TRREGHOW} & traceflex & expected change at that offset; corrected or not; who decided\\
+\code{TRWIDMED}, \code{TRWIDTOL}, \code{TRWIDNFL}, \code{TRWIDFL} & traceflex & median width ratio; tolerable change; flagged fibers\\
+\code{TRSHIFT} & extract & trace shift used by the extraction (rows)\\
+\code{XTALK}, \code{XTALKAP} & extract & cross-talk removed; apertures used for the fractions\\
+\code{APLOSS}, \code{APLOSSEE}, \code{APLOSWAV} & extract & aperture-loss correction, enclosed-energy fraction, per-wavelength mode\\
+\code{APLOSMED}, \code{APLOSMIN}, \code{APLOSMAX} & extract & median, smallest and largest enclosed fraction\\
+\code{APLOSDEF}, \code{APLOSSRC} & extract & definition of the total light; profile source\\
+\code{FFPROFHI}, \code{FFSCALE} & flatfield & throughput range of the master flat; median count scaling\\
+\code{CRVAL1}, \code{CDELT1}, \code{CRPIX1}, \code{CTYPE1} & wavecal & wavelength grid (\code{LINEAR} or \code{LOG})\\
+\code{WCNFLAG}, \code{WCFLAGD}, \code{WCNFEW} & wavecal & failed fibers and their rows; fibers solved with few lines\\
+\code{FLEXSHFT}, \code{FLEXNLIN} & flexure & zero-point shift (\AA) and lines used\\
+\code{SKYLINES} & skysub & detected sky-line ranges (\AA)\\
+\code{STARFIB}, \code{PSFFWHM}, \code{FWHMFIX} & stdcor & star fiber, median FWHM, fixed width\\
+\code{FLUXEST}, \code{APCORMED} & stdcor & flux estimator and median aperture correction\\
+\code{TELLCORR} & telluric & telluric correction applied\\
+\code{TELASCL}, \code{TELXSCI}, \code{TELXREF} & telluric & airmass scaling applied; airmasses of the science and the standard\\
+\code{TELEXO2}, \code{TELEXH2O}, \code{TELBO2}, \code{TELBH2O}, \code{TELWSCL} & telluric & exponents and $\beta$ of the O$_2$ and H$_2$O bands; fitted water scale\\
+\code{CUBESCAL}, \code{PIXSHAPE}, \code{HEXROWP} & cube & spaxel size, lattice, hexagonal row pitch\\
+\code{CUBEOBJO}, \code{CUBEXORG}, \code{CUBEYORG}, \code{CUBEXLIM}, \code{CUBEYLIM} & cube & sky fibers excluded; grid origin; requested limits\\
+\code{DARCORR}, \code{DARAIRM} & cube & refraction correction and its airmass\\
+\code{COVARMED} & cube & median covariance factor of a $3\times3$ aperture\\
+\code{NCOMBINE}, \code{XOFF}$nn$, \code{YOFF}$nn$, \code{SCAL}$nn$, \code{WAVETRIM} & combine & exposures, offsets and scales; wavelength trimming\\
+\bottomrule
+\end{longtable}
+\end{small}
+
+\section{How the measurements were made}\label{app:scripts}
+
+Every number in the \emph{Measured on the practice set} panels was computed by the scripts below, which call fibra 0.2.8 functions on the products of the delivered practice configuration and change a single parameter at a time. The text of this manual is filled from their output files when it is built, so a number in the text and the file it comes from cannot differ.
+
+\begin{small}
+\begin{tabularx}{\textwidth}{@{}lX@{}}\toprule
+script & content\\\midrule
+\code{sw\_detector.py} & cosmic-ray thresholds, trace detection and fit order, extraction width, background and method\\
+\code{sw\_extract2.py} & extraction methods compared by the scatter of neighbouring pixels; the contrast test\\
+\code{sw\_aper.py} & contamination and enclosed fraction against the half-width; aperture-loss fractions\\
+\code{sw\_spectral.py} & flat normalisation and illumination, wavelength resampling, flexure\\
+\code{sw\_fix.py} & standard-star extraction, wavelength solutions per fiber, point-source reconstruction\\
+\code{sw\_late.py} & sky-subtraction thresholds, sensitivity fit, telluric transmission, cube covariance\\
+\code{skytest.py} & sky-fiber gray factors, zone geometry and the line model on all fibers\\
+\code{derive.py} & noise correlation of the input frames, sky-bundle levels, refraction, ratios\\
+\code{sw\_traceflex.py} & trace offset of the galaxy frame by an independent cross-correlation with the flat\\
+\code{practice\_manual/build\_data.py} & zone and order grid of the sky subtraction, the trace-flexure curves, the profile model of the flat, the telluric airmass scaling, and the reference runs of the Practice Manual\\
+\bottomrule\end{tabularx}
+\end{small}
+
+\section*{References}\addcontentsline{toc}{section}{References}
+\begin{small}
+\begin{itemize}[leftmargin=1em,label={}]
+\item Filippenko, A. V. 1982, PASP, 94, 715 --- atmospheric refraction.
+\item Horne, K. 1986, PASP, 98, 609 --- optimal extraction.
+\item Husemann, B., et al.\ 2012, A\&A, 545, A137 --- cosmic-ray rejection for fiber IFU data.
+\item Law, D. R., et al.\ 2016, AJ, 152, 83 --- MaNGA cube reconstruction.
+\item van Dokkum, P. G. 2001, PASP, 113, 1420 --- Laplacian cosmic-ray detection.
+\item Veitch-Michaelis, J., \& Lam, M. C. 2019, arXiv:1912.05883 --- RASCAL wavelength calibration.
+\end{itemize}
+\end{small}

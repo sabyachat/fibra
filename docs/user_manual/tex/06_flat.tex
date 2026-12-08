@@ -1,0 +1,43 @@
+\section{Flat field (\code{flatfield})}\label{sec:flat}
+
+\emph{Modules} \code{fibra.core.illum} and \code{fibra.core.flatnorm}. \emph{Input} the extracted science (\code{\_rss}) and the extracted flat (\code{flat\_rss.fits}), both on the detector grid. \emph{Output} the flat-fielded science (\code{\_ff}) and, once per run, the master flat (\code{master\_flat.fits}).
+
+The stage makes three steps in a fixed order: the illumination correction of the extracted flat, the normalisation of the corrected flat into the master flat, and the division of the science by the master flat. The order matters because the master flat keeps each fiber's mean level as its relative throughput (step 2); that level describes the fiber's response to the sky only after the lamp's own illumination pattern has been removed (step 1).
+
+\subsection{Step 1: illumination correction}
+
+A calibration lamp does not illuminate the fibers the way the sky does. On SALT the lamp light reaches the focal plane through a different optical path from the sky, and the relative illumination of the fibers differs between the two. The correction divides each flat fiber by a factor $t_i$ (or a smooth surface $t_i(x)$),
+\begin{equation}F_i(x)\to\frac{F_i(x)}{t_i(x)},\qquad V_i(x)\to\frac{V_i(x)}{t_i(x)^2}.\label{eq:illum}\end{equation} The source of the factors is \p{illum.source}:
+\begin{description}[style=nextline,leftmargin=1.2em]
+\item[\code{fibermap}] the column \p{illum.csv\_column} of the fiber map, aligned by trace id (fibers without a value get 1). For SMI the column \code{illum\_correction\_factor} holds the ratio of the relative lamp illumination to the relative sky illumination of each fiber, measured from a sky emission line in long-slit and SMI exposures.
+\item[\code{flat}] the mean flux of each fiber of an extracted flat (\p{illum.flat\_path}), divided by the largest; a pure throughput profile.
+\item[\code{flat\_sky}] the relative flat level at the central column divided by the relative level of a sky-emission exposure (\p{illum.sky\_path}) at its brightest sky line, each normalised to its maximum: $t_i=L_i/T_i$, the lamp-to-sky ratio.
+\item[\code{external}] factors supplied by the caller; \code{none} switches the correction off.
+\end{description}
+
+With \p{illum.model} = \code{smooth}, the flat is instead described by a factorised model $t_i(x)\simeq a_i\,g(x)\,V(s_i,x)$: a gray factor per fiber (its median over the dispersion), a shared spectral shape (the median over fibers), and a low-order two-dimensional Chebyshev surface in slit position and dispersion, of orders \p{surface\_order\_fiber} and \p{surface\_order\_wave}, fitted to the logarithm of the residual with clipping at \p{surface\_sigma}. Every component averages many pixels, so the noise of the correction itself is small. The per-fiber scatter of the flat about the model, $\sigma_{{\rm rel},i}$, is added to the variance, $V\to V/t^2+F^2\sigma_{\rm rel}^2$. With \p{illum.shrinkage}, $1/t$ is replaced by $t/(t^2+\sigma_t^2)$, which equals $1/t$ where the model is well determined and limits the gain where it is not. Fibers whose median factor is below \p{illum.min\_throughput} of the largest are masked rather than scaled up. \p{illum.gray\_from\_sky} multiplies the gray term by factors measured from the brightest sky lines of the frame being corrected (Section~\ref{sec:skygray}).
+
+\begin{caution}In the \code{flatfield} stage the illumination correction is applied to the extracted flat, and \p{illum.gray\_from\_sky} measures its sky-line factors on that same frame, which holds no sky lines. The option is designed for the legacy mode (\p{flatnorm.target} = \code{science}), in which the science itself is corrected.\end{caution}
+
+\subsection{Step 2: normalisation}
+
+Each fiber of the corrected flat is fitted with a smooth continuum, which carries the lamp spectrum and the spectrograph's response along the dispersion. The fit (\code{fit\_row}) uses the columns from \p{edge\_cut} to $n_x-$\p{edge\_cut}, of the family \p{method} and order \p{order}, with up to \p{iters} rounds of rejection of points deviating from the median residual by more than \p{sigma} times $1.4826\,$MAD; the fit is then evaluated over all columns. With \code{cubicspline}, the curve is the interpolating cubic spline through the flat's values at \p{order}$+2$ evenly spaced columns, not a least-squares fit, so the noise of those individual pixels enters it.
+
+The normalised flat is the flat divided by its fit, $n_i(x)=F_i(x)/\hat F_i(x)$, which keeps the pixel-to-pixel response. With \p{apply\_throughput}, the relative throughput is put back: with $\bar F_i$ the mean of fiber $i$'s fit and $\bar F_{\rm ref}$ the median, mean or largest $\bar F_i$ (\p{throughput\_reference}),
+\begin{equation}m_i(x)=\frac{F_i(x)}{\hat F_i(x)}\cdot\frac{\bar F_i}{\bar F_{\rm ref}}.\label{eq:flatnorm}\end{equation}
+With the median reference, a fiber of typical throughput keeps its counts; with the largest, every count of the science is multiplied by the ratio of the largest throughput to the typical throughput.
+
+\subsection{Step 3: division}
+
+The science is divided pixel by pixel, $F\to F/m$, $V\to V/m^2$, plus $F^2V_m/m^4$ when \p{propagate\_flat\_var} is set, so the noise of the flat appears in the errors of the faint fibers. Pixels where $|m|<10^{-6}$ or $m$ is not finite are left unchanged. The two spectra must have the same shape: flat-fielding runs before the wavelength calibration. The science header receives the master flat's history and two summaries, \code{FFPROFHI} (the ratio of the largest to the smallest fiber throughput) and \code{FFSCALE} (the median count scaling). With \p{flatnorm.target} = \code{science}, the stage instead self-normalises the science (legacy mode); with \code{flat} and no flat frame found, it does the same and prints a message.
+
+
+\begin{measured}Normalisation of the practice flat (244 fibers), median over fibers. The large-scale residual of the normalised flat (the rms of a 101-column running median about 1) is <<flat/order/2/large|pct2>>\,\% at order 2, <<flat/order/4/large|pct2>>\,\% at 4, <<flat/order/8/large|pct2>>\,\% at the practice order 8 and <<flat/order/16/large|pct2>>\,\% at 16. The deviation in the first 55 columns, inside the excluded edge, is <<flat/order/4/edge|pct>>\,\% at order 4, <<flat/order/8/edge|pct>>\,\% at 8, <<flat/order/12/edge|pct>>\,\% at 12 and <<flat/order/16/edge|pct>>\,\% at 16: at high order the fit swings at the ends of the range. At order 8 the edge deviation is <<flat/edge/0/edge|pct>>\,\% with no edge cut and <<flat/edge/200/edge|pct>>\,\% with 200 columns cut. The pixel-to-pixel scatter, <<flat/order/8/p2p|pct2>>\,\%, does not depend on the order. The \code{cubicspline} method leaves a large-scale residual of <<flat/method/cubicspline/large|pct2>>\,\%, against <<flat/method/legendre/large|pct2>>\,\% for a Legendre fit of the same order. The throughput reference sets the count scale of the flat-fielded science: \code{FFSCALE} is <<flat/ref/median/ffscale|f3>> for \code{median}, <<flat/ref/mean/ffscale|f3>> for \code{mean} and <<flat/ref/max/ffscale|f3>> for \code{max}. The master-flat throughputs span <<flat/ref/median/lo|f2>>--<<flat/ref/median/hi|f2>>; the largest values belong to sky fibers (Section~\ref{sec:skygray}).\end{measured}
+
+\begin{figure}[!htb]\centering\includegraphics[width=0.56\textwidth]{fig/flat.pdf}
+\caption{Normalisation of the practice flat against the fit order: large-scale residual inside the fitted range and deviation in the excluded edge columns (median over fibers).}\label{fig:flat}\end{figure}
+
+\subsection{Parameters in detail}
+
+%%PARAMS:flatnorm,illum%%
+

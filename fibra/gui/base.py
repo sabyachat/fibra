@@ -102,12 +102,13 @@ STAGE_TITLES = {
     "combine":   "Frame Combination",
     "imcombine": "Image Combination",
     "cosrem":    "Cosmic Ray Removal",
+    "traceflex": "Trace Flexure Correction",
     "extract":   "Spectral Extraction",
     "wavecal":   "Wavelength Calibration",
     "flatfield": "Flat Fielding",
     "flatnorm":  "Flat-Field Normalization",
     "illum":     "Illumination Correction",
-    "flexure":   "Flexure Correction",
+    "flexure":   "Wavelength Flexure Correction",
     "skysub":    "Sky Subtraction",
     "stdcor":    "Standard-Star Correction",
     "fluxcal":   "Flux Calibration",
@@ -180,6 +181,21 @@ STAGE_DOCS = {
                "after extraction, raise sigclip / the edge-contrast limit.",
         tips="Start sigclip≈5 and fiber width ≈ the trace FWHM in pixels; the "
              "preview shows the rejection mask so you can see what it removes."),
+    "traceflex": dict(
+        when="Before extraction, after Cosmic Ray Removal: the traces of an "
+             "on-sky frame move against the flat traces (flexure).",
+        needs="The trace flat; its profile model (joint_glprofile.npz) is "
+              "built once and cached. Sky emission lines in the frame.",
+        output="<frame>_tflex.fits — the image with the measured offset, the "
+               "expected cross-talk and the decision in its header (TRREG*), "
+               "and <frame>_tracereg.csv with each fiber's width ratio.",
+        issues="Frames without sky lines (flats, short exposures) report 'no "
+               "sky lines' and pass unchanged. Without a terminal, apply 'ask' "
+               "decides like 'auto'.",
+        tips="Look at the expected cross-talk the log reports for the offset: "
+             "it is computed from the flat model for your extraction method. "
+             "Fibers flagged by the width check can be excluded or given a "
+             "small aperture in the aperture table."),
     "extract": dict(
         when="Stage 3 — turns 2-D frames into fiber spectra; every later stage "
              "works on its RSS, so tune this one first and carefully.",

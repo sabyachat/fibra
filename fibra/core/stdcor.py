@@ -221,7 +221,11 @@ def extract_standard(rss: RSS, fibermap: Optional[FiberMap] = None, *,
         except (RuntimeError, ValueError):
             flux[w] = np.nan
 
-    sp = Spectrum(flux=flux, wavelength=rss.wave_axis(), header=rss.header.copy())
+    smask = None
+    if rss.mask is not None:          # a channel masked in most fibers (e.g. a chip gap)
+        smask = np.asarray(rss.mask, bool).mean(axis=0) > 0.5
+        smask |= ~np.isfinite(flux)
+    sp = Spectrum(flux=flux, wavelength=rss.wave_axis(), header=rss.header.copy(), mask=smask)
     sp.header["STARFIB"] = (int(peak + 1), "brightest (star) fiber trace id")
     sp.header["PSFFWHM"] = (float(fwhm_factor * np.nanmedian(sal)), "median Moffat FWHM")
     sp.header["FWHMFIX"] = (bool(fix_fwhm), "Moffat width fixed across wavelength?")

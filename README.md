@@ -11,15 +11,16 @@ CLI and the GUI are equal clients of one config + product store.
 
 ## Stages (full chain)
 
-`detproc → cosrem → extract → wavecal → flexure → flatnorm → illum → skysub → stdcor → fluxcal → telluric → cube → combine`
+`detproc → cosrem → traceflex → extract → flatfield (flatnorm, illum) → wavecal → flexure → skysub → stdcor → fluxcal → telluric → cube → combine`
 
 | Stage | Core (`fibra/core/`) | GUI (`fibra/gui/`) | Ported from / added |
 |---|---|---|---|
 | detproc  | `detproc.py`  | (CLI-only)        | Tier 3 (new) |
 | cosrem   | `cosrem.py`   | `cosrem_gui.py`   | `cosrem.py` |
+| traceflex | `tracereg.py` | (CLI-only)       | new in 0.2.8: trace flexure from the sky lines |
 | extract  | `extract.py`  | `extract_gui.py`  | `apextract.py`, `apextract_gui.py` (+optimal/joint) |
 | wavecal  | `wavecal.py`  | `wavecal_gui.py`  | `wavecal.py` |
-| flexure  | `flexure.py`  | (CLI-only)        | Tier 3 (new) |
+| flexure  | `flexure.py`  | (CLI-only)        | Tier 3 (new): wavelength flexure |
 | flatnorm | `flatnorm.py` | `flatnorm_gui.py` | `flatnorm_alltrace.py` |
 | illum    | `illum.py`    | (CLI-only)        | `illumcorr.py` / `illumcorr_def.py` |
 | skysub   | `skysub.py`   | `skysub_gui.py`   | `sky_sub.py` |
@@ -67,6 +68,20 @@ pip install -e ".[gui]"     # editable install, numpy, scipy, astropy, pyyaml, m
 On macOS, FIBRA switches matplotlib from its native Cocoa backend to TkAgg,
 because the tuner windows are Tk windows. A backend set through `MPLBACKEND`
 is left unchanged.
+
+## Manuals
+
+| Manual | For | Files |
+|---|---|---|
+| Beginner's Guide | first-time users: the GUI step by step, with real window captures, recipes and scenarios | [PDF](https://github.com/sabyachat/fibra/blob/main/docs/manuals/FIBRA_Beginners_Guide.pdf) |
+| User Manual | what every stage computes: equations, defaults, decision rules and the measured effect of each parameter | [PDF](https://github.com/sabyachat/fibra/blob/main/docs/manuals/fibra_user_manual.pdf) |
+| Practice Manual | a course on a real SMI-300 data set, stage by stage, with reference answers | [PDF](https://github.com/sabyachat/fibra/blob/main/docs/manuals/fibra_practice_manual.pdf), [interactive HTML](https://github.com/sabyachat/fibra/blob/main/docs/manuals/fibra_practice_manual.html) |
+| Reduction Studio | interactive: a guided reduction of the practice set in the browser, with a coach for every parameter | [HTML](https://github.com/sabyachat/fibra/blob/main/docs/manuals/fibra_reduction_studio.html) |
+
+[`HOW_TO_RUN.md`](https://github.com/sabyachat/fibra/blob/main/HOW_TO_RUN.md) is the
+parameter reference of the current version; [`docs/README.md`](https://github.com/sabyachat/fibra/blob/main/docs/README.md) lists
+the version each manual describes and how to rebuild them. Download an HTML
+manual and open it in a browser (GitHub shows HTML files as source).
 
 ## Use
 

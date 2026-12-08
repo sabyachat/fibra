@@ -660,6 +660,10 @@ def subtract_sky(rss: RSS, fibermap: Optional[FiberMap] = None, *, spectrograph=
     nfib, npix = rss.flux.shape
     spectra = rss.flux
     x = np.arange(npix)
+    # masked pixels (chip gaps, bad columns, excluded fibers) stay out of every
+    # fit: the continuum fits, the sky-line detection, the spatial line fits
+    bad = (np.asarray(rss.mask, bool) if rss.mask is not None
+           else np.zeros(rss.flux.shape, bool)) | ~np.isfinite(spectra)
 
     # sky flag: prefer the fiber map (is_sky, then a Type column); the instrument's
     # sky_fibers trace list is only a last resort when the map carries no sky info.
@@ -721,8 +725,9 @@ def subtract_sky(rss: RSS, fibermap: Optional[FiberMap] = None, *, spectrograph=
         if use_w:
             with np.errstate(divide="ignore", invalid="ignore"):
                 wrow = 1.0 / np.sqrt(varr[row])
-        c = _continuum_fit(x, spectra[row], co, continuum_type, continuum_sigma,
-                           niter=int(continuum_iters), keep=keep, w=wrow)
+        c = _continuum_fit(x, np.where(bad[row], 0.0, spectra[row]), co, continuum_type,
+                           continuum_sigma, niter=int(continuum_iters), keep=keep & ~bad[row],
+                           w=wrow)
         continuum[row] = c
         cont_sub[row] = spectra[row] - c
 
@@ -765,10 +770,12 @@ def subtract_sky(rss: RSS, fibermap: Optional[FiberMap] = None, *, spectrograph=
         # line_grow px to catch the wings); elsewhere the line model is exactly
         # zero and object fibers keep their own noise only.
         if fit_rows.size > 1:
-            ref = cont_sub[fit_rows]
-            mline = np.median(ref, axis=0)
-            colsig = (1.4826 * np.median(np.abs(ref - mline[None, :]), axis=0)
-                      / np.sqrt(fit_rows.size))
+            ref = np.where(bad[fit_rows], np.nan, cont_sub[fit_rows])
+            with np.errstate(all="ignore"), __import__("warnings").catch_warnings():
+                __import__("warnings").simplefilter("ignore", RuntimeWarning)
+                mline = np.nan_to_num(np.nanmedian(ref, axis=0))
+                colsig = np.nan_to_num(1.4826 * np.nanmedian(np.abs(ref - mline[None, :]), axis=0)
+                                       / np.sqrt(fit_rows.size))
             gsig = np.median(colsig[keep & (colsig > 0)]) if np.any(keep & (colsig > 0)) else 0.0
             colsig = np.where(colsig > 0, colsig, gsig if gsig > 0 else 1.0)
             if gsig > 0:
@@ -776,7 +783,8 @@ def subtract_sky(rss: RSS, fibermap: Optional[FiberMap] = None, *, spectrograph=
                 # dips the threshold collapses and noise columns pass. Floor it
                 # at 70% of the global median so detection stays stable.
                 colsig = np.maximum(colsig, 0.7 * gsig)
-            is_line = keep & (mline > float(line_threshold) * colsig)
+            colbad = bad[fit_rows].mean(axis=0) > 0.5     # e.g. a chip gap
+            is_line = keep & ~colbad & (mline > float(line_threshold) * colsig)
             raw_line = is_line.copy()
             g = int(max(0, line_grow))
             if g and is_line.any():
@@ -816,7 +824,11 @@ def subtract_sky(rss: RSS, fibermap: Optional[FiberMap] = None, *, spectrograph=
             # a single sky-line spectrum for the whole zone: the chosen average
             # of the fitting fibers at each line column (no spatial variation)
             lv = varr[np.ix_(fit_rows, cols)] if use_w else None
-            lmodel = combine_sky(cont_sub[np.ix_(fit_rows, cols)], z_comb, var=lv, **sky_kw)
+            bsub = bad[np.ix_(fit_rows, cols)]
+            if bsub.any():                     # masked pixels get no weight
+                lv = np.where(bsub, np.inf, lv if lv is not None else 1.0)
+            lmodel = combine_sky(np.where(bsub, 0.0, cont_sub[np.ix_(fit_rows, cols)]), z_comb,
+                                 var=lv, **sky_kw)
             line_sub[np.ix_(zrows, cols)] = cont_sub[np.ix_(zrows, cols)] - lmodel[None, :]
             cols = np.zeros(0, int)            # skip the spatial fit below
         _r0, _r1 = float(zrows.min()), float(zrows.max())
@@ -825,13 +837,18 @@ def subtract_sky(rss: RSS, fibermap: Optional[FiberMap] = None, *, spectrograph=
         evalpts = 2.0 * (zrows.astype(float) - _r0) / _span - 1.0
         for xpix in cols:                   # masked columns pass through untouched
             wcol = None
+            bcol = bad[fit_rows, xpix]
             if use_w:
                 with np.errstate(divide="ignore", invalid="ignore"):
                     wcol = 1.0 / np.sqrt(varr[fit_rows, xpix])
-                wcol = np.where(np.isfinite(wcol) & (wcol > 0), wcol, 0.0)
+                wcol = np.where(np.isfinite(wcol) & (wcol > 0) & ~bcol, wcol, 0.0)
                 if (wcol > 0).sum() <= so:
                     wcol = None
-            yv = cont_sub[fit_rows, xpix]
+            if bcol.any() and wcol is None:
+                wcol = (~bcol).astype(float)
+                if (wcol > 0).sum() <= so:
+                    continue                    # too few good fibers at this column
+            yv = np.where(bcol, 0.0, cont_sub[fit_rows, xpix])
             coeffs = chebyshev.chebfit(spatial, yv, so, w=wcol)
             # IRAF fit1d-style asymmetric sigma clipping (high rejects object
             # emission, which is strictly positive; sky-line flux is common to

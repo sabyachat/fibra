@@ -17,7 +17,7 @@ One driver, three verbs:
 * ``run`` reads that config and processes a whole directory headlessly, threading
   variance + mask through every stage (the "batch many" half).
 
-Full chain: detproc -> cosrem -> extract -> flatfield -> wavecal -> flexure ->
+Full chain: detproc -> cosrem -> traceflex -> extract -> flatfield -> wavecal -> flexure ->
 skysub -> stdcor -> fluxcal -> telluric -> cube -> combine.  (flatfield builds a
 master flat from the flat frame and divides the science; it reads the 'flatnorm'
 and 'illum' config sections.)  Stages that need extra inputs (arc for wavecal,
@@ -453,14 +453,18 @@ def cmd_glprofile(args):
         sys.exit("glprofile: no flat")
     cols = np.asarray(model.cuts.get("columns", [model.x1 // 2]), int)
     sig, dmu, fl, gam = model.params(cols)
+    rd = model.disc(cols)
+    rd = np.zeros_like(sig) if rd is None else rd
     path = os.path.join(out, "joint_glprofile.csv")
     with open(path, "w") as fh:
         fh.write("# fibra joint G+L profile (SMI Paper II): per trace and cut column\n")
         fh.write(f"# {model.summary()}\n")
-        fh.write("trace,column,sigma,dmu,f_l,gamma\n")
+        fh.write(f"# core {model.core}: r_d is the disc radius of a flat-topped core (0 = Gaussian)\n")
+        fh.write("trace,column,sigma,r_d,dmu,f_l,gamma\n")
         for i in range(model.nfib):
             for j, c in enumerate(cols):
-                fh.write(f"{i},{c},{sig[i, j]:.4f},{dmu[i, j]:.4f},{fl[i, j]:.5f},{gam[i, j]:.3f}\n")
+                fh.write(f"{i},{c},{sig[i, j]:.4f},{rd[i, j]:.4f},{dmu[i, j]:.4f},{fl[i, j]:.5f},"
+                         f"{gam[i, j]:.3f}\n")
     print(f"[glprofile] {model.summary()}")
     print(f"[glprofile] wrote {os.path.join(out, 'joint_glprofile.npz')}, "
           f"{os.path.join(out, 'joint_glprofile_qa.png')}, {path}")
@@ -818,7 +822,7 @@ def _read_std(path):
     from .containers import Spectrum
     sp = Spectrum.read(path)
     return {"flux": sp.flux, "wavelength": sp.wavelength, "var": sp.var,
-            "header": sp.header}
+            "mask": sp.mask, "header": sp.header}
 
 
 # ---------------------------------------------------------------------------

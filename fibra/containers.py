@@ -501,6 +501,8 @@ class Spectrum:
             hdus.append(fits.ImageHDU(self.ivar, name="IVAR"))
         if self.wavelength is not None:
             hdus.append(fits.ImageHDU(np.asarray(self.wavelength, float), name="WAVE"))
+        if self.mask is not None:
+            hdus.append(fits.ImageHDU(np.asarray(self.mask, np.uint8), name="MASK"))
         fits.HDUList(hdus).writeto(path, overwrite=True)
 
     @classmethod
@@ -513,8 +515,11 @@ class Spectrum:
             hdr = h[0].header.copy()
             wave = None
             var = None
+            mask = None
             for ext in h[1:]:
                 name = (ext.name or "").upper()
+                if name == "MASK" and ext.data is not None:
+                    mask = np.squeeze(np.asarray(ext.data)).astype(bool)
                 if name == "WAVE" and ext.data is not None:
                     wave = np.squeeze(np.asarray(ext.data, float))
                 elif name == "IVAR" and ext.data is not None:
@@ -530,7 +535,7 @@ class Spectrum:
         # a WAVE extension is the truth: rewrite any stale inherited WCS cards
         # in the returned header so nothing downstream can resurrect them
         _sanitize_1d_wcs(hdr, wave, flux.size)
-        return cls(flux=flux, wavelength=wave, var=var, header=hdr)
+        return cls(flux=flux, wavelength=wave, var=var, mask=mask, header=hdr)
 
 
 @dataclass

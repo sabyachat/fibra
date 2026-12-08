@@ -23,3 +23,10 @@ work/
 .DS_Store
 .idea/
 .vscode/
+
+# documentation builds
+node_modules/
+docs/*/out/
+docs/practice_manual/data/manual_data.json
+docs/practice_manual/data/skyruns/
+docs/user_manual/logs_*.log

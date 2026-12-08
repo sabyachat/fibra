@@ -1,0 +1,151 @@
+{
+ "order": {
+  "1": {
+   "ref_lines": 11,
+   "ref_rms": 0.5036,
+   "lines_med": 10,
+   "lines_min": 9,
+   "rms_med": 0.4841,
+   "n_fit": 244,
+   "n_exact": 0,
+   "flagged": 0,
+   "rms_dof": 0.5412
+  },
+  "2": {
+   "ref_lines": 15,
+   "ref_rms": 0.2848,
+   "lines_med": 15,
+   "lines_min": 13,
+   "rms_med": 0.2893,
+   "n_fit": 244,
+   "n_exact": 0,
+   "flagged": 0,
+   "rms_dof": 0.3237
+  },
+  "3": {
+   "ref_lines": 15,
+   "ref_rms": 0.23,
+   "lines_med": 15,
+   "lines_min": 13,
+   "rms_med": 0.2387,
+   "n_fit": 244,
+   "n_exact": 0,
+   "flagged": 0,
+   "rms_dof": 0.2796
+  },
+  "4": {
+   "ref_lines": 14,
+   "ref_rms": 0.1769,
+   "lines_med": 14,
+   "lines_min": 11,
+   "rms_med": 0.178,
+   "n_fit": 244,
+   "n_exact": 0,
+   "flagged": 0,
+   "rms_dof": 0.2225
+  },
+  "5": {
+   "ref_lines": 14,
+   "ref_rms": 0.1769,
+   "lines_med": 14,
+   "lines_min": 11,
+   "rms_med": 0.1775,
+   "n_fit": 244,
+   "n_exact": 0,
+   "flagged": 0,
+   "rms_dof": 0.2351
+  },
+  "6": {
+   "err": "RANSAC sampling bins empty; widen the peak coverage"
+  },
+  "7": {
+   "ref_lines": 14,
+   "ref_rms": 0.1769,
+   "lines_med": 14,
+   "lines_min": 11,
+   "rms_med": 0.1709,
+   "n_fit": 244,
+   "n_exact": 0,
+   "flagged": 0,
+   "rms_dof": 0.2647
+  }
+ },
+ "kind": {
+  "chebyshev 3": {
+   "ref_lines": 15,
+   "ref_rms": 0.23,
+   "lines_med": 15,
+   "lines_min": 13,
+   "rms_med": 0.2387,
+   "n_fit": 244,
+   "n_exact": 0,
+   "flagged": 0,
+   "rms_dof": 0.2796
+  },
+  "spline3 2": {
+   "err": "Error on input data"
+  },
+  "spline3 3": {
+   "err": "Error on input data"
+  }
+ },
+ "ident": {
+  "rascal": {
+   "ref_lines": 15,
+   "ref_rms": 0.23,
+   "lines_med": 15,
+   "lines_min": 13,
+   "rms_med": 0.2387,
+   "n_fit": 244,
+   "n_exact": 0,
+   "flagged": 0,
+   "rms_dof": 0.2796
+  },
+  "spacing": {
+   "ref_lines": 4,
+   "ref_rms": 0.403,
+   "lines_med": 4,
+   "lines_min": 2,
+   "rms_med": null,
+   "n_fit": 0,
+   "n_exact": 244,
+   "flagged": 0,
+   "rms_dof": null
+  }
+ },
+ "reid": {
+  "refit traced": {
+   "ref_lines": 15,
+   "ref_rms": 0.23,
+   "lines_med": 15,
+   "lines_min": 13,
+   "rms_med": 0.2387,
+   "n_fit": 244,
+   "n_exact": 0,
+   "flagged": 0,
+   "rms_dof": 0.2796
+  },
+  "shift traced": {
+   "ref_lines": 15,
+   "ref_rms": 0.23,
+   "lines_med": 15,
+   "lines_min": 13,
+   "rms_med": 0.23,
+   "n_fit": 1,
+   "n_exact": 243,
+   "flagged": 0,
+   "rms_dof": 0.2686
+  },
+  "refit direct": {
+   "ref_lines": 15,
+   "ref_rms": 0.23,
+   "lines_med": 15,
+   "lines_min": 12,
+   "rms_med": 0.2223,
+   "n_fit": 244,
+   "n_exact": 0,
+   "flagged": 0,
+   "rms_dof": 0.2607
+  }
+ }
+}

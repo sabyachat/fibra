@@ -1,0 +1,68 @@
+{
+ "as delivered|1|0": {
+  "left": -0.16,
+  "right": -0.54,
+  "objline": 0.75
+ },
+ "as delivered|1|1": {
+  "left": -0.17,
+  "right": -0.54,
+  "objline": 0.87
+ },
+ "as delivered|1|2": {
+  "left": -0.18,
+  "right": -0.53,
+  "objline": 0.86
+ },
+ "as delivered|8|0": {
+  "left": 1.22,
+  "right": -1.87,
+  "objline": 1.08
+ },
+ "as delivered|8|1": {
+  "left": 1.15,
+  "right": -1.87,
+  "objline": 3.74
+ },
+ "as delivered|8|2": {
+  "left": 1.14,
+  "right": -1.88,
+  "objline": 81.41
+ },
+ "sky-line gray factors|1|0": {
+  "left": -0.38,
+  "right": -0.32,
+  "objline": 0.71
+ },
+ "sky-line gray factors|1|1": {
+  "left": -0.39,
+  "right": -0.31,
+  "objline": 0.7
+ },
+ "sky-line gray factors|1|2": {
+  "left": -0.38,
+  "right": -0.31,
+  "objline": 0.68
+ },
+ "sky-line gray factors|8|0": {
+  "left": -0.34,
+  "right": 0.02,
+  "objline": 0.86
+ },
+ "sky-line gray factors|8|1": {
+  "left": -0.4,
+  "right": 0.03,
+  "objline": 2.5
+ },
+ "sky-line gray factors|8|2": {
+  "left": -0.41,
+  "right": -0.03,
+  "objline": 84.32
+ },
+ "gray": {
+  "skyL": 0.8708,
+  "skyR": 1.17,
+  "objL": 1.0041,
+  "objR": 0.9928
+ }
+}

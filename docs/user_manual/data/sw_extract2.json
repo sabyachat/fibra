@@ -1,0 +1,71 @@
+{
+ "boxcar": {
+  "flux": 1.0,
+  "sn_emp": 1.0,
+  "noise_over_prop": 0.4828
+ },
+ "profile_sigma_med": 2.953,
+ "optimal 8.2": {
+  "flux": 0.968,
+  "sn_emp": 0.9619,
+  "noise_over_prop": 0.4823
+ },
+ "optimal 12": {
+  "flux": 1.04,
+  "sn_emp": 1.0049,
+  "noise_over_prop": 0.483
+ },
+ "joint 8.2": {
+  "flux": 1.0039,
+  "sn_emp": 0.9483,
+  "noise_over_prop": 0.4978
+ },
+ "optimal flat": {
+  "flux": 0.846,
+  "sn_emp": 0.9,
+  "noise_over_prop": 0.4685
+ },
+ "joint flat": {
+  "flux": 0.8932,
+  "sn_emp": 0.9025,
+  "noise_over_prop": 0.5136
+ },
+ "joint gl": {
+  "flux": 0.6868,
+  "sn_emp": 0.5793,
+  "noise_over_prop": 0.4974,
+  "core": "disc",
+  "galaxy": 1.1997,
+  "noise": 1.1647,
+  "sky_level": 0.6027
+ },
+ "joint gl nobg": {
+  "flux": 1.0435,
+  "sn_emp": 0.8818,
+  "galaxy": 1.1863,
+  "noise": 1.1856,
+  "sky_level": 1.0127
+ },
+ "joint gl flat": {
+  "flux": 0.8823
+ },
+ "joint gl reach": 47.9,
+ "gap_sci_pct": 35.3,
+ "end_sci_pct": 24.4,
+ "gap_flat_pct": 16.0,
+ "end_flat_pct": 6.5,
+ "contrast_fw3": {
+  "1": 659,
+  "2": 544,
+  "3": 438,
+  "5": 286,
+  "8": 204
+ },
+ "contrast_fw12": {
+  "1": 664,
+  "2": 543,
+  "3": 431,
+  "5": 283,
+  "8": 202
+ }
+}

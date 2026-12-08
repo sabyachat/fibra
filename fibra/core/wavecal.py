@@ -920,6 +920,41 @@ def dispcor(rss, solutions, w1=None, w2=None, dw=None, nw=None, log=False,
                  "NW": nw, "LOG": log, "W1": w1}
 
 
+def fill_masked(arr, mask):
+    """Each row with its masked pixels replaced by a linear interpolation of
+    the good ones (so a resampling kernel does not carry the bad values into
+    the good pixels nearby); the mask itself is carried separately."""
+    if mask is None or arr is None:
+        return arr
+    a = np.asarray(arr, float).copy()
+    m = np.asarray(mask, bool) | ~np.isfinite(a)
+    x = np.arange(a.shape[1])
+    for k in np.where(m.any(axis=1))[0]:
+        g = ~m[k]
+        a[k, m[k]] = np.interp(x[m[k]], x[g], a[k, g]) if g.sum() >= 2 else 0.0
+    return a
+
+
+def rebin_mask(mask, solutions, dckw):
+    """A pixel mask (True = bad, e.g. chip-gap columns) moved onto the output
+    wavelength grid with each fiber's own solution: an output pixel is bad
+    when any bad input pixel contributes to it. None stays None."""
+    if mask is None:
+        return None
+    m = np.asarray(mask, bool)
+    if not dckw.get("flux_conserve", True):          # an interpolation kernel spreads a pixel
+        pad = {"linear": 1, "poly3": 2, "poly5": 3, "spline3": 3}.get(
+            str(dckw.get("interp", "linear")), int(dckw.get("nsinc", 21)) // 2)
+        g = m.copy()
+        for k in range(1, pad + 1):
+            g[:, k:] |= m[:, :-k]; g[:, :-k] |= m[:, k:]
+        m = g
+    kw = dict(dckw); kw["verbose"] = False
+    kw["flux_conserve"] = True                     # overlap fractions, whatever the flux kernel
+    frac, _ = dispcor(m.astype(float), solutions, **kw)
+    return frac > 1e-6
+
+
 def wavelength_map(solutions, npix, nfib=None):
     """Per-pixel wavelength image at NATIVE resolution: row k = solution k
     evaluated at every pixel. Returned as an (Nfib, Npix) array, e.g. to store as a
@@ -1023,8 +1058,8 @@ def calibrate(arc_rss: RSS, science_rss: RSS, *, linelist: str, kind: str = "leg
     if output_sampling == "native":
         wmap = wavelength_map(solutions, science_rss.flux.shape[1],
                               nfib=science_rss.flux.shape[0])
-        rss = RSS(flux=science_rss.flux, var=science_rss.var, wavelength=wmap,
-                  fibermap=science_rss.fibermap, header=hdr)
+        rss = RSS(flux=science_rss.flux, var=science_rss.var, mask=science_rss.mask,
+                  wavelength=wmap, fibermap=science_rss.fibermap, header=hdr)
         _r = rss.log(f"wavecal {ident_note} ref_ap={ref_ap} ref_rms={sol_ref.rms:.4f}A "
                      f"kind={kind} order={order} sampling=native")
         if save_wave_ext:
@@ -1042,10 +1077,12 @@ def calibrate(arc_rss: RSS, science_rss: RSS, *, linelist: str, kind: str = "leg
     dckw = dict(w1=(output_w1 or None), w2=(output_w2 or None), dw=(output_dw or None),
                 nw=(output_nw or None), log=log, flux_conserve=flux_conserve,
                 interp=interp, nsinc=nsinc, verbose=False)
-    out_flux, wcs = dispcor(science_rss.flux, solutions, **dckw)
+    smk = science_rss.mask
+    out_flux, wcs = dispcor(fill_masked(science_rss.flux, smk), solutions, **dckw)
     out_var = None
     if science_rss.var is not None:                 # thread variance through the same grid
-        out_var, _ = dispcor(science_rss.var, solutions, **dckw)
+        out_var, _ = dispcor(fill_masked(science_rss.var, smk), solutions, **dckw)
+    out_mask = rebin_mask(science_rss.mask, solutions, dckw)
 
     hdr["CRVAL1"] = wcs["CRVAL1"]
     hdr["CDELT1"] = wcs["CDELT1"]
@@ -1056,7 +1093,7 @@ def calibrate(arc_rss: RSS, science_rss: RSS, *, linelist: str, kind: str = "leg
     else:
         wave = wcs["CRVAL1"] + wcs["CDELT1"] * np.arange(wcs["NW"])
 
-    rss = RSS(flux=out_flux, var=out_var, wavelength=wave,
+    rss = RSS(flux=out_flux, var=out_var, mask=out_mask, wavelength=wave,
               fibermap=science_rss.fibermap, header=hdr)
     rss = rss.log(f"wavecal {ident_note} ref_ap={ref_ap} ref_rms={sol_ref.rms:.4f}A "
                   f"kind={kind} order={order} conserve={flux_conserve} "
@@ -1078,7 +1115,8 @@ def calibrate(arc_rss: RSS, science_rss: RSS, *, linelist: str, kind: str = "leg
     ahdr = arc_rss.header.copy()
     for k in ("CRVAL1", "CDELT1", "CRPIX1", "CTYPE1"):
         ahdr[k] = hdr[k]
-    arc_out = RSS(flux=arc_flux, var=arc_var, wavelength=wave,
+    arc_out = RSS(flux=arc_flux, var=arc_var, mask=rebin_mask(arc_rss.mask, solutions, dckw),
+                  wavelength=wave,
                   fibermap=arc_rss.fibermap if arc_rss.fibermap is not None
                   else science_rss.fibermap, header=ahdr)
     arc_out = arc_out.log(f"wavecal (arc rectified on the science grid) "

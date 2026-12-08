@@ -1,0 +1,43 @@
+\part{Working with the parameters}
+
+\section{From a symptom to a parameter}\label{sec:diagnosis}
+
+Table~\ref{tab:diag} lists symptoms that show up in the products, the stage where they usually start, and the parameters to examine first. A symptom can start upstream of the stage where it is seen: a sky residual can come from the flat field, a flux-scale error from the standard-star extraction. The sections cited give the algorithm and, where measured, the size of the effect on the practice data.
+
+\begin{small}
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.33\textwidth}>{\raggedright\arraybackslash}p{0.43\textwidth}>{\raggedright\arraybackslash}p{0.16\textwidth}@{}}
+\caption{Symptoms and first parameters to examine.}\label{tab:diag}\\
+\toprule\textsf{symptom} & \textsf{first parameters} & \textsf{section}\\\midrule\endfirsthead
+\toprule\textsf{symptom} & \textsf{first parameters} & \textsf{section}\\\midrule\endhead
+An edit of a parameter has no effect & the active target's bundle defines the key; edit it there & \ref{sec:engine}\\
+Warning that the fiber map describes more fibers than were extracted & \p{peak\_prominence} (scaled to \p{nsum}), \p{peak\_distance}, \p{y\_low}/\p{y\_high}; the spacing report & \ref{sec:trace}\\
+Apertures drift off the traces at the frame ends & \p{trace\_order}, \p{trace\_step}, \p{match\_radius} & \ref{sec:trace}\\
+Fluxes of a frame a few per cent low, light shifted to the neighbours, while the flat looks right & the trace offset of the frame (\code{TRREGOFF}, \code{TRREGXT}); \p{traceflex.apply}, \p{traceflex.threshold} & \ref{sec:traceflex}\\
+Single fibers whose flux or cross-talk differs from their neighbours on a science frame only & the width check (\code{TRWIDFL}); a \code{fiber, exclude} row & \ref{sec:traceflex}\\
+Joint fluxes with a ripple along the slit, or $f_l$ near zero in the profile model & \p{joint\_core} (a Gaussian core on flat-topped profiles), \p{joint\_halo} & \ref{sec:jointgl}\\
+Joint fluxes below the boxcar's before sky subtraction & a diffuse level in the slit gaps, removed by \p{joint\_background} \code{gaps}; compare after sky subtraction & \ref{sec:jointgl}\\
+Features at fixed detector columns in every fiber & \p{detproc.chip\_gaps}, \p{chip\_gap\_pad} & \ref{sec:detproc}\\
+Extracted fluxes far below expectation after a background fit & \p{b\_sample} rows on neighbouring fibers; \code{surface} or \code{none} & \ref{sec:extract}\\
+Optimal or joint fluxes low against the boxcar & \p{fwhm} below the measured profile width & \ref{sec:extract}\\
+Fiber-to-fiber level differences on the sky after flat-fielding & \p{illum.source} and its factors; sky-line gray factors & \ref{sec:flat}, \ref{sec:skygray}\\
+Smooth ripple common to all fibers & \p{flatnorm.order}, \p{flatnorm.edge\_cut} & \ref{sec:flat}\\
+Large or unstable wavelength rms & \p{wmin}/\p{wmax}, \p{cdelt}/\p{cdsearch}, \p{identify\_method}, \p{identify\_lines}, \p{order} & \ref{sec:wave}\\
+Fibers flagged in reidentification & \p{reidentify\_window}, \p{reidentify\_max\_shift}, \p{reidentify\_nlost} & \ref{sec:wave}\\
+Sky-line residuals that grow with \p{skyline\_order} & position of the zone's sky fibers along the slit; \p{skyline\_use\_all}; fewer zones & \ref{sec:skygray}\\
+Opposite continuum offsets on the two sides of the field & sky-fiber throughput after the flat field & \ref{sec:skygray}\\
+Standard flux that changes with \p{alpha\_multiple} & \p{alpha\_multiple}, \p{flux\_estimator}, \p{moffat\_beta} & \ref{sec:stdcor}\\
+Science fluxes uniformly off by a constant factor & \p{catalog\_scale}, \p{catalog\_units}, \code{EXPTIME}, the collecting areas & \ref{sec:fluxcal}\\
+Ripple in the flux-calibrated continuum & \p{fluxcal.order}, \p{band\_width}, \p{sample\_exclude} & \ref{sec:fluxcal}\\
+Sky lines reappear after the telluric correction & \p{telluric.sky\_bridge} & \ref{sec:tell}\\
+Noise inside the telluric bands & noise of the standard; a transmission file instead & \ref{sec:tell}\\
+Blocky or hole-ridden cube images & \p{rlim\_arcsec} against the pitch, \p{gaussian\_sigma\_arcsec} & \ref{sec:cube}\\
+Errors of binned cube spectra too small & spaxel covariance (\code{COVARMED}) & \ref{sec:cube}\\
+\bottomrule
+\end{longtable}
+\end{small}
+
+\section{How the stages interact}\label{sec:interact}
+
+Several parameters act beyond their own stage. The aperture of the extraction (\p{lower}, \p{upper} and the aperture set) sets how much neighbour light enters every spectrum and, through the flat, the relative throughputs that the master flat imposes; the cross-talk and aperture-loss corrections must use the same apertures for the flat, the standard and the science, which the engine does within a single run. The illumination factors set the relative throughput of the sky fibers, and the sky continuum subtracted from every fiber is measured on them, so an error in those factors appears as a sky-subtraction error (Section~\ref{sec:skygray}). The wavelength solution and the flexure shift set where the sky lines fall; a residual shift between fibers appears at the sky-line columns of the sky audit. The sky subtraction of the standard sets the noise of the 1-D standard, which enters the sensitivity points and, pixel by pixel, the telluric transmission. The kernel of the cube sets the resolution and the covariance of the spaxels, which matter for any later spatial binning.
+
+Because the provenance key is cumulative (Section~\ref{sec:engine}), a change of an upstream parameter re-runs every later stage, while a change of a cube parameter re-runs only the cube. When exploring a parameter, \code{--from STAGE} with \code{--reuse} recomputes from the stage concerned and reuses the unchanged products before it.

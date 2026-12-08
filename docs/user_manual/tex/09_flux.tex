@@ -1,0 +1,75 @@
+\section{Standard-star spectrum (\code{stdcor})}\label{sec:stdcor}
+
+\emph{Module} \code{fibra.core.stdcor}. \emph{Input} the sky-subtracted standard-star frame (\code{\_ss} of the standard target). \emph{Output} the 1-D spectrum of the star (\code{\_std1d}), which the flux calibration and the telluric stage of the science read.
+
+A star observed with a fiber IFU is sampled by fibers with gaps between their cores, and its image moves with wavelength through differential atmospheric refraction while its width changes with the seeing. The stage fits a two-dimensional Moffat profile over the fibers to follow the centroid and the width, then measures the flux per wavelength column.
+\begin{enumerate}
+\item \emph{Geometry.} Fiber positions come from the fiber map. The pitch $p$ is the median nearest-neighbour distance, and the fiber area is taken as $a_{\rm f}=\pi(p/2)^2$.
+\item \emph{White-light fit.} The brightest fiber (median over wavelength) seeds a fit of $A\,[1+r^2/\alpha^2]^{-\beta}+b$, with $\beta=$ \p{moffat\_beta}, to the fibers within 5 pitches, with $\alpha$ bounded to $[0.5p,5p]$.
+\item \emph{Star fibers.} The fibers within \p{alpha\_multiple}$\,\alpha$ of the fitted centre are used from here on; when fewer than 12, the radius is raised to the 12th-nearest fiber.
+\item \emph{Tracks.} In \p{n\_bins} wavelength bins, the Moffat profile is fitted to the median of each bin, giving the centre and (unless \p{fix\_fwhm}) the width. Smoothing splines through the per-bin values give the centre and width at every column.
+\item \emph{Flux per column.} With the centre and the width fixed, the amplitude $A$ and a constant $b$ are fitted to the star fibers. Two estimators give the flux:
+\begin{description}[style=nextline,leftmargin=1.2em]
+\item[\code{aperture}] the background-subtracted data are summed over the star fibers and corrected for the light outside them, $F=\sum_i(d_i-b')\cdot\frac{\pi\alpha^2/((\beta-1)a_{\rm f})}{\sum_i[1+r_i^2/\alpha^2]^{-\beta}}$. The background $b'$ comes from the outer ring of star fibers ($r\ge0.8\,r_{\max}$), corrected for the star light the model predicts there, when the ring holds at least 5 fibers; otherwise it is the fitted $b$. The width enters only through the correction factor.
+\item[\code{model}] the analytic integral of the fitted profile, $F=\pi A\alpha^2/((\beta-1)a_{\rm f})$, whose error follows any error of $A\alpha^2$.
+\end{description}
+\end{enumerate}
+The header records the star fiber (\code{STARFIB}), the median FWHM (\code{PSFFWHM}), the estimator (\code{FLUXEST}) and the median aperture correction (\code{APCORMED}). The spectrum carries no variance.
+
+
+\begin{measured}On the practice standard (fitted $\alpha=$ <<std/alpha_arcsec|f2>>$''$, FWHM <<std/delivered/fwhm|f2>>$''$, pitch <<std/pitch|f2>>$''$) the delivered setting (\p{alpha\_multiple} <<std/delivered/alpha_multiple|s>>) uses <<std/delivered/nstar|d>> fibers within <<std/delivered/radius|f2>>$''$, set by the 12-fiber minimum. Fluxes relative to it, at 6600--6850\,\AA: \p{alpha\_multiple} 5 gives <<std/alpha/5.0/rel|f3>> (<<std/alpha/5.0/nstar|d>> fibers), 8.2 gives <<std/alpha/8.2/rel|f3>> (<<std/alpha/8.2/nstar|d>>), 12 gives <<std/alpha/12.0/rel|f3>> (<<std/alpha/12.0/nstar|d>>), and at 16 the extraction fails (median <<std/alpha/16.0/rel|f2>>). The per-pixel noise of the spectrum, relative to its level, grows from <<std/alpha/3.0/noise|f2>> to <<std/alpha/5.0/noise|f2>> and <<std/alpha/8.2/noise|f2>> over the same steps: every added fiber brings its sky noise and sky-subtraction residuals, and a background error is multiplied by the number of fibers. The \code{model} estimator gives <<std/est/model/rel|f3>> of the flux at a relative noise of <<std/est/model/noise|f2>>. A Moffat index of 2.5 gives <<std/beta/2.5/rel|f3>> and 3.5 gives <<std/beta/3.5/rel|f3>>, through the aperture correction. Fixing the width changes the flux by a factor <<std/fix/True/rel|f3>>, and 10 or 60 bins by <<std/bins/10/rel|f3>> and <<std/bins/60/rel|f3>>. For comparison, a plain sum of the 3 fibers nearest the centre holds <<std/sum/1.0/rel|f2>> of the extracted flux at a relative noise of <<std/sum/1.0/noise|f2>>.\end{measured}
+
+\begin{caution}In the practice configuration the top-level \p{stdcor} block sets \p{alpha\_multiple} <<derived/std_top_alpha|s>>, but the standard target's bundle sets <<practice:stdcor.alpha_multiple>>, and the bundle's value is the value that runs (Section~\ref{sec:engine}).\end{caution}
+
+\subsection{Parameters in detail}
+%%PARAMS:stdcor%%
+
+\section{Flux calibration (\code{fluxcal})}\label{sec:fluxcal}
+
+\emph{Module} \code{fibra.core.fluxcal}. \emph{Input} the science spectra (\code{\_ss}) and the 1-D standard (\p{fluxcal.standard}). \emph{Output} spectra in erg\,s$^{-1}$\,cm$^{-2}$\,\AA$^{-1}$ (\code{\_fluxcal}).
+
+\subsection{Sensitivity function}
+
+Counts $N(\lambda)$ per pixel of width $\Delta\lambda$ in an exposure of $t$ seconds through a collecting area $\mathcal A=\pi(D/2)^2$ (\p{telescope\_diameter\_m}) correspond to the observed flux density
+\begin{equation}F_\nu^{\rm obs}(\lambda)=\frac{N(\lambda)\,h\,\lambda}{\mathcal A\,t\,\Delta\lambda}\cdot10^{0.4\,k(\lambda)X},\end{equation}
+corrected for the atmospheric extinction $k(\lambda)$ (mag per airmass, \p{extinction}) at the airmass $X$. Exposure time and airmass come from \code{EXPTIME} and \code{AIRMASS} (or \code{SECZ}); a missing card is reported and replaced by 1. The catalogue's second column is read either as $F_\lambda$ times \p{catalog\_scale} (\p{catalog\_units} = \code{flux}) or as AB magnitudes (\code{abmag}); a column that looks like magnitudes when read as flux triggers a warning, because a wrong unit changes the shape of the sensitivity and not only its scale.
+
+The standard is sampled at the catalogue's wavelengths (or on a grid of \p{sample\_step}, interpolating the catalogue in $\log F_\nu$), skipping the ranges in \p{sample\_exclude}. At each sample wavelength the observed value is the median of $F_\nu^{\rm obs}$ over a band of \p{band\_width}, and the sensitivity point is $\log_{10}(F_\nu^{\rm cat}/F_\nu^{\rm obs})$. The points are fitted with a Legendre or Chebyshev polynomial of degree \p{order}$-1$, or a cubic spline with \p{order}$-1$ interior knots (\p{function}), with up to \p{niter} rounds of rejection of points below $-$\p{low\_reject} or above $+$\p{high\_reject} times the rms. The fit is interpolated onto the standard's wavelength grid and held constant beyond its ends.
+
+\subsection{Application}
+
+The sensitivity is resampled onto the science grid when the two differ (a standard from another night or setting). With the science's own exposure time and airmass,
+\begin{equation}F_\lambda(\lambda)=\frac{N(\lambda)\,h\,\lambda}{\mathcal A\,t\,\Delta\lambda}\,10^{0.4k(\lambda)X}\,S(\lambda)\,\frac{c}{\lambda^2},\end{equation}
+and the variance is multiplied by the square of the same factor.
+
+\begin{caution}A single telescope diameter is used for the standard and the science. Where the effective collecting area differs between the two exposures, as on SALT, whose pupil changes along a track, the ratio of the two areas enters the flux scale directly and is not corrected by the stage.\end{caution}
+
+
+\begin{measured}The practice catalogue is tabulated every 2\,\AA, so the <<sens/fit/legendre 6/n|d>> points use 30\,\AA{} bands that overlap with about <<derived/sens_overlap|f0>> neighbours on each side and are not independent. The rms of the points about the fit is <<sens/fit/legendre 2/rms_mag|mag>>\,mmag for a Legendre fit of order 2, <<sens/fit/legendre 6/rms_mag|mag>> at the practice order 6 (<<sens/fit/legendre 6/nrej|d>> points rejected) and <<sens/fit/legendre 16/rms_mag|mag>> at 16; a cubic spline of order 12 gives <<sens/fit/spline3 12/rms_mag|mag>>. From the per-pixel noise of the standard (Section~\ref{sec:stdcor}) and <<derived/sens_band_npix|f0>> pixels per band, the median of a band is expected to scatter by about <<derived/sens_expect_mag|mag>>\,mmag, so most of the residual is the noise of the standard. Narrower bands raise the scatter (<<sens/band/10.0/rms_mag|mag>>\,mmag at 10\,\AA, <<sens/band/10.0/nrej|d>> rejected) and wider ones lower it (<<sens/band/50.0/rms_mag|mag>>\,mmag at 50\,\AA). A Legendre and a Chebyshev fit of the same order are the same polynomial and give identical results.\end{measured}
+
+\begin{figure}[!htb]\centering\includegraphics[width=\textwidth]{fig/sens.pdf}
+\caption{Sensitivity points of the practice standard with Legendre fits of order 2, 6 and 16, and the rms of the points about the fit against the order for the three families.}\label{fig:sens}\end{figure}
+
+\subsection{Parameters in detail}
+%%PARAMS:fluxcal%%
+
+\section{Telluric correction (\code{telluric})}\label{sec:tell}
+
+\emph{Module} \code{fibra.core.telluric}. \emph{Input and output} flux-calibrated spectra (\code{\_fluxcal} $\to$ \code{\_tell}).
+
+With \p{source} = \code{standard}, a transmission spectrum is derived from the 1-D standard. Its continuum is fitted by a Chebyshev polynomial of order \p{fit\_order} over all pixels outside the absorption bands (\p{bands}; by default the O$_2$ B and A bands and three water bands), and inside the bands the transmission is the ratio of the standard to that continuum, limited to $[\text{\p{floor}},1]$; outside the bands it is 1. With \p{sky\_bridge}, the sky-line ranges listed in the standard's \code{SKYLINES} card (Section~\ref{sec:skysub}) are bridged inside the bands by a quadratic through four pixels on each side, so that sky-subtraction residuals of the standard, which can look like narrow absorption, are not divided into the science. With \code{file}, the transmission is read from a table; \code{none} skips the stage.
+
+\paragraph{Airmass scaling.} The standard and the science are rarely observed at the same airmass. The optical depth of a band grows with airmass, linearly for unsaturated lines and more slowly for saturated line cores, so with \p{airmass\_scaling} the transmission is scaled band by band from the standard's airmass $X_{\rm std}$ to the science's $X_{\rm sci}$ (header keyword \p{airmass\_keyword}),
+\begin{equation}T_{\rm sci}(\lambda)=T_{\rm std}(\lambda)^{\,s\,(X_{\rm sci}/X_{\rm std})^{\beta}},\label{eq:tellscale}\end{equation}
+with $\beta=$ \p{beta\_o2} in the O$_2$ bands (a band window overlapping a known O$_2$ band by more than half its width) and $\beta=$ \p{beta\_h2o} in the others, and $s=1$ except for water with \p{fit\_water}: water vapour changes in time and direction independently of airmass, so $s$ is then the value, on a grid from 0.4 to 2 refined by a parabola, that leaves the median science spectrum smoothest across each water band against a straight line through the band's edges. The exponents go into \code{TELEXO2} and \code{TELEXH2O}, the airmasses into \code{TELXSCI} and \code{TELXREF}, and $s$ into \code{TELWSCL}. With \code{file}, \p{file\_airmass} gives the airmass of the table (0 uses it unscaled).
+
+The science is divided by the transmission interpolated onto its grid (1 outside the tabulated range), $F\to F/T$, $V\to V/T^2$, and the header gets \code{TELLCORR}. Masked pixels (chip gaps) are left out of the standard's continuum fit.
+
+\begin{caution}The transmission is taken pixel by pixel from the standard, without smoothing. The per-pixel noise of the standard therefore enters the science inside the bands, multiplied by $1/T$.\end{caution}
+
+
+\begin{measured}The median transmission in the B band (6860--6960\,\AA) is <<tell/order/2/B/0|f3>>, <<tell/order/5/B/0|f3>> and <<tell/order/8/B/0|f3>> for continuum orders 2, 5 (practice) and 8, and in the water band 7160--7340\,\AA{} <<tell/order/2/H2O/0|f3>>, <<tell/order/5/H2O/0|f3>> and <<tell/order/8/H2O/0|f3>>; the band depths depend on the continuum they are measured against. Without the sky bridge the medians are <<tell/bridge/False/B/0|f3>> and <<tell/bridge/False/H2O/0|f3>> (with it, <<tell/bridge/True/B/0|f3>> and <<tell/bridge/True/H2O/0|f3>>). In the B band <<derived/tell_B_nfloor|d>> of <<derived/tell_B_npix|d>> pixels reach the floor and <<derived/tell_B_n1|d>> are limited to 1, an indication of the standard's per-pixel noise. The standard was observed at airmass <<expected/telluric/x_std|f3>> and the galaxy at <<expected/telluric/x_sci|f3>>; the exponents of Eq.~\ref{eq:tellscale} are <<expected/telluric/ex_o2|f4>> for O$_2$ and <<expected/telluric/ex_h2o|f4>> for water, so the galaxy's bands are corrected slightly shallower than measured on the standard.\end{measured}
+
+\subsection{Parameters in detail}
+%%PARAMS:telluric%%
+

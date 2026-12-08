@@ -1,5 +1,50 @@
 # Changes
 
+## 0.2.8 (unreleased)
+
+* Wings fitted on the flat, not taken from Paper II. `profile: flat+wings`
+  (optimal, legacy joint) takes each fiber's Lorentzian wing from the
+  whole-slit fit of the flat; the instrument description's wing is used only
+  by `joint_wings: fixed` (and as the fallback without a flat). The whole-slit
+  fit keeps the scattered-light halo term, and the log reports the features
+  that constrain the wing (slit ends, gaps, dead fibres).
+* Flat-topped cores (`extract.joint_core`: auto | gaussian | disc): the
+  fibre-face disc (radius r_d, along the slit) convolved with a Gaussian,
+  pixel-integrated by Gauss-Chebyshev quadrature, with analytic derivatives in
+  the joint Levenberg-Marquardt fit. A Gaussian core fitted to a flat-topped
+  profile drives f_l to zero; `auto` picks the disc when it lowers the residual
+  of the flat by more than 20 %. The model file carries `c_rd` and `core`.
+* Trace flexure before extraction: new stage `traceflex` between `cosrem`
+  and `extract` (`fibra.core.tracereg`). It measures the offset of every
+  on-sky frame's traces from the flat traces on the sky lines, computes the
+  cross-talk expected at that offset from the flat model, and decides
+  (`traceflex.apply`: ask | auto | yes | no) whether to correct it. The
+  result is recorded in the frame's header (TRREG*), its history,
+  `<frame>_tracereg.csv` and the QA table; `extract` moves the science traces
+  by the offset when it was corrected (the image is not resampled) and records
+  the shift it used (TRSHIFT); a cached extraction made with another shift
+  than the current trace-flexure decision is extracted again. The flat
+  keeps its own traces. The `flexure` stage after `wavecal` remains the
+  wavelength correction.
+* Profile-width check (in `traceflex`): each fibre's width against the flat from the same
+  sky-line fits (differential against the flat's own cuts), the tolerable
+  width change from the flat model (`width_tolerance`), and flagged fibres
+  (beyond it by more than twice the width's error from its scatter over the
+  sky lines).
+  The aperture table accepts `fiber, exclude` rows to mask a fibre.
+* Telluric airmass scaling: T_std^((X_sci/X_std)^beta) per band (`beta_o2`,
+  `beta_h2o`), optional fitted water scale (`fit_water`), exponents in the
+  header (TELEXO2, TELEXH2O, ...).
+* Chip gaps (`detproc.chip_gaps`, instrument `chip_gaps` / `chip_gap_axis` /
+  `chip_gap_pad`; SMI: auto) are masked in the raw frame. The mask now goes
+  through every extraction method, through wavecal (moved with each fibre's
+  wavelength solution; masked pixels interpolated before resampling so no
+  kernel carries them into good pixels), and is honoured by the flat
+  normalisation and division, the sky continuum and cross-fibre line fits, the
+  1-D standard, the sensitivity points, the telluric continuum and the cube
+  resampling. The joint profile calibration moves its cuts off masked columns.
+* Stage revisions: detproc 2, wavecal 3, extract 5 (products are re-keyed).
+
 ## 0.2.7 (December 2026)
 
 * Joint extraction with the Gaussian + Lorentzian profile of SMI Paper II

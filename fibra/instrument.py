@@ -150,6 +150,10 @@ class Spectrograph:
     # wings of the joint G+L fit. 0 = not described. Never measured on a pinhole.
     wing_fl: float = 0.0              # Lorentzian peak / core peak (Paper II f_l = eta / (1 - eta))
     wing_gamma: float = 0.0           # Lorentzian half width at half maximum (detector rows)
+    chip_gaps: object = None          # chip gaps: [[lo, hi], ...] unbinned raw-frame pixels | 'auto' | None
+    chip_gap_axis: int = 1            # raw-frame axis the gaps run across (1 = columns)
+    chip_gap_pad: int = 2             # pixels masked on each side of every gap
+    binning_keyword: str = "CCDSUM"   # header card with the on-chip binning ('x y')
 
     # -- construction from data ----------------------------------------
     @classmethod
@@ -247,6 +251,7 @@ class SMI(Spectrograph):
     nt_sky_offset: float = 70.0
     wing_fl: float = 0.03             # SMI Paper II, SMI-300 (f_l = 0.03 +- 0.01)
     wing_gamma: float = 13.0          # SMI Paper II, SMI-300 (rows); SMI-200: 11
+    chip_gaps: object = "auto"        # RSS mosaic: zero-filled gap columns
     # Sky fibers are defined by the fiber map (an is_sky/Type column), not hard-coded
     # here: the previous fixed trace list did not match the real sky fibers and, when
     # a map lacked is_sky, mislabelled object fibers as sky.  Leave empty.

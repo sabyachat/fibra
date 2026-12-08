@@ -562,9 +562,14 @@ def rss_to_cube(rss: RSS, fibermap: Optional[FiberMap], *, plate_scale: float,
         raise ValueError("no fibers left inside the requested cube limits "
                          "(check cube.x_min/x_max/y_min/y_max and objects_only)")
     flux_in = rss.flux
+    if getattr(rss, "mask", None) is not None and np.asarray(rss.mask).any():
+        # masked pixels (chip gaps, excluded fibers) are left out of the
+        # resampling channel by channel, like a NaN flux
+        flux_in = np.where(np.asarray(rss.mask, bool), np.nan, rss.flux)
+        notes.append(f"{int(np.asarray(rss.mask).sum())} masked fiber-pixels left out")
     ivar = rss.ivar
     if not keep.all():
-        flux_in = rss.flux[keep]
+        flux_in = flux_in[keep]
         ivar = None if ivar is None else ivar[keep]
         sky_x, sky_y = sky_x[keep], sky_y[keep]
         if (x_min, x_max, y_min, y_max) != (None, None, None, None):
