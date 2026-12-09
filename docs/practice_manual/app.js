@@ -814,7 +814,7 @@ if (typeof module !== "undefined") module.exports = FX;
     const E = EX.traceflex, L = E.lines, C = E.curves, sci = E.science;
     let what = "effect";
     S.fig.innerHTML = `<canvas id="tf-plot" aria-label="Trace offset at the sky lines and its expected effect"></canvas>
-      <p class="legend"><span><i style="background:var(--ink)"></i>boxcar</span><span><i style="background:var(--s2)"></i>optimal</span><span><i style="background:var(--s3)"></i>joint</span><span><i style="background:var(--accent)"></i>measured offset</span></p>`;
+      <p class="legend"><span><i style="background:var(--ink)"></i>boxcar</span><span><i style="background:var(--s2)"></i>optimal</span><span><i style="background:var(--s3)"></i>joint</span><span><i style="background:var(--accent)"></i>measured offset</span><span><i style="background:var(--s2)"></i>line through the offsets (rotation)</span></p>`;
     segmented(S.ctl, "tf-what", "change shown", [["effect", "largest"], ["nb", "neighbours"], ["own", "own flux"]], what, (v) => { what = v; draw(); });
     function draw() {
       const off = L.offset, err = L.err || 0, xs = L.columns, ys = L.offsets;
@@ -825,12 +825,14 @@ if (typeof module !== "undefined") module.exports = FX;
       plot($("#tf-plot"), 0.72, [
         { x0: 0, x1: Math.max(...xs) * 1.05 + 20, y0: lo, y1: hi, ylabel: "offset (rows)", xlabel: "sky-line column (pixel)", xlabelAlways: true, h: 1,
           hlines: [[off, css("--accent")], [off - err, css("--muted"), [3, 3]], [off + err, css("--muted"), [3, 3]], [0, css("--grid")]],
-          series: [{ x: xs, y: ys, kind: "points", color: css("--ink"), size: 3.5 }] },
+          series: [{ x: xs, y: ys, kind: "points", color: css("--ink"), size: 3.5 },
+            ...(L.rotation !== undefined ? [{ x: [0, Math.max(...xs) * 1.05 + 20], y: [0, Math.max(...xs) * 1.05 + 20].map((x) => L.offset0 + L.rotation * (x - L.x0)), color: css("--s2"), width: 1.3 }] : [])] },
         { x0: g[0], x1: g[g.length - 1], y0, y1, xlabel: "offset of the traces (rows)", ylabel: "change (% of flux)", h: 1.2,
           vlines: [[off, css("--accent")]], hlines: [[100 * E.threshold, css("--muted"), [4, 4]]],
           series: [{ x: g, y: pick("boxcar"), color: css("--ink"), width: 1.8 }, { x: g, y: pick("optimal"), color: css("--s2"), width: 1.8 },
             { x: g, y: pick("joint"), color: css("--s3"), width: 1.8 }] }]);
       stat(S.stats, [["offset", `${off >= 0 ? "+" : ""}${fmt(off, 3)} ± ${fmt(err, 3)} rows`], ["sky lines", xs.length],
+        ...(L.rotation !== undefined ? [["rotation", `${fmt(1e3 * L.rotation, 2)} ± ${fmt(1e3 * L.rotation_err, 2)} rows / 1000 col`, L.significant ? "warn" : "ok"]] : []),
         ["expected change (" + (sci.trreghow ? E.method : "") + ")", fmt(100 * sci.trregxt, 2) + " %", sci.trregxt > E.threshold ? "warn" : "ok"],
         ["threshold", fmt(100 * E.threshold, 2) + " %"], ["decision", sci.trregapp ? "corrected" : "not corrected"]]);
     }

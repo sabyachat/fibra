@@ -87,6 +87,8 @@ def stage_metrics(stage: str, product) -> Dict[str, float]:
                       ("COVARMED", "covar_median"), ("WAVRMS", "wavecal_rms"),
                       ("DARAIRM", "airmass"), ("TRREGOFF", "trace_offset"),
                       ("TRREGXT", "trace_xtalk_change"), ("TRREGAPP", "trace_registered"),
+                      ("TRREGROT", "trace_rotation"), ("TRREGRER", "trace_rotation_err"),
+                      ("TRREGRAP", "trace_rotation_corrected"),
                       ("TRWIDMED", "width_ratio_median"), ("TRWIDNFL", "width_flagged")):
         if card in hdr:
             try:

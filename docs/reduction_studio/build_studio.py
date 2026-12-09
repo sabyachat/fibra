@@ -62,7 +62,7 @@ page = f"""<!DOCTYPE html>
 </head><body>
 <div class="page">
 <header class="masthead">
-  <div><p class="kicker">fibra 0.2.8 · guided practice</p><h1>fibra Reduction Studio</h1>
+  <div><p class="kicker">fibra 0.2.9 · guided practice</p><h1>fibra Reduction Studio</h1>
   <p class="sub">Reduce a real SMI-300 observation stage by stage, with a coach that explains each parameter as you set it.</p></div>
   <p class="obsline"><span>SALT RSS · SMI-300</span><span>MaNGA 12510-9102</span><span>2026-04-25 · PG0900</span><span>6580–7510 Å · 244 fibers</span></p>
 </header>

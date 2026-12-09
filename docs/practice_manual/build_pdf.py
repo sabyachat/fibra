@@ -132,6 +132,9 @@ def fig_traceflex():
     ax[0].plot(L["columns"], L["offsets"], "o", color=INK, ms=4)
     ax[0].axhline(L["offset"], color=ACC, lw=1.2)
     ax[0].axhspan(L["offset"] - L["err"], L["offset"] + L["err"], color=ACC, alpha=0.12, lw=0)
+    if L.get("rotation") is not None:
+        xx = np.array([0, max(L["columns"]) * 1.05 + 20])
+        ax[0].plot(xx, L["offset0"] + L["rotation"] * (xx - L["x0"]), color=S2, lw=1.2)
     ax[0].set_xlabel("sky-line column"); ax[0].set_ylabel("trace offset (rows)")
     ax[0].margins(x=0.05, y=0.15)
     g = np.array(Cv["offsets"])

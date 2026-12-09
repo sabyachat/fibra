@@ -1,5 +1,5 @@
 """Detailed parameter entries, part D: the parameters added in fibra 0.2.5 to
-0.2.8 (chip gaps, trace flexure, the joint profile model, sky-combination and
+0.2.9 (chip gaps, trace flexure, the joint profile model, sky-combination and
 zoning options, telluric airmass scaling, frame combination). Same keys as
 pdoc_a."""
 
@@ -18,19 +18,19 @@ P["detproc.chip_gap_pad"] = dict(
 
 # ------------------------------------------------------------------ traceflex
 P["traceflex.enable"] = dict(
-    acts=r"Runs the trace-flexure stage (Section~\ref{sec:traceflex}) on every on-sky frame: the offset of the frame's traces from the flat's, measured on the sky lines, and the width of each fiber's profile against the flat.",
+    acts=r"Runs the trace-flexure stage (Section~\ref{sec:traceflex}) on every on-sky frame: the offset of the frame's traces from the flat's at each sky line, the rotation from a straight line through these offsets, and the width of each fiber's profile against the flat.",
     typical=r"On. Frames without sky lines (arcs, flats) pass unchanged.",
     meas=r"Galaxy frame: <<expected/traceflex/science/trregoff|f3>> rows from <<expected/traceflex/science/trregn|d>> lines; standard: <<expected/traceflex/standard/trregoff|f3>> rows from <<expected/traceflex/standard/trregn|d>> lines.")
 P["traceflex.apply"] = dict(
     opts=r"\code{ask}: report the offset and the expected change and ask at the terminal (without a terminal, decide as \code{auto}). \code{auto}: correct when the expected change exceeds \p{threshold}. \code{yes}, \code{no}: always, never.",
     typical=r"\code{ask} for interactive work, \code{auto} for scripted and scheduled runs (the practice configuration sets \code{auto}).",
-    works=r"The decision and who took it go into \code{TRREGAPP} and \code{TRREGHOW}; \code{extract} moves the science traces when \code{TRREGAPP} is set. The image is never resampled.")
+    works=r"The decision and who took it go into \code{TRREGAPP} and \code{TRREGHOW}; \code{extract} moves the science traces when \code{TRREGAPP} is set, by the median offset or, when the rotation is significant (\code{TRREGRSG}), by the fitted line (\code{TRREGRAP}). The image is never resampled.")
 P["traceflex.threshold"] = dict(
     acts=r"With \code{auto}, the offset is corrected when the larger of the two changes it causes, in the light found in a neighbour and in the fiber's own flux, exceeds this fraction (computed from the flat model for the configured extraction method).",
     typical=r"0.005: an offset that moves more than half a per cent of a fiber's flux is corrected.",
     meas=r"Expected change at the galaxy's offset <<expected/traceflex/science/trregxt|f4>> (corrected); at the standard's <<expected/traceflex/standard/trregxt|f4>> (not corrected).")
 P["traceflex.nlines"] = dict(
-    acts=r"The number of the brightest sky lines (columns of the continuum-removed line image) at which the offset and the widths are measured; the offset is their median.",
+    acts=r"The number of the brightest sky lines (columns of the continuum-removed line image) at which the offset and the widths are measured; the offset is their median, and the rotation the slope of a straight line through them, judged only with at least five lines.",
     up=r"More lines lower the error of the median as long as they are bright; faint lines add scatter.",
     typical=r"10. Short exposures may show fewer usable lines (the practice standard star: <<expected/traceflex/standard/trregn|d>>).")
 P["traceflex.width_tolerance"] = dict(

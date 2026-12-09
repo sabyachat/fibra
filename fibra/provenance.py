@@ -138,7 +138,7 @@ def _file_sha1(path) -> str:
 #              legacy joint reports (N^-1)_ii as its variance, couples 3
 #              neighbours by default, and no joint extraction gets the boxcar
 #              cross-talk correction on top.
-STAGE_REVISION = {"detproc": 2, "wavecal": 3, "extract": 5, "traceflex": 1, "cosrem": 1, "cube": 1}
+STAGE_REVISION = {"detproc": 2, "wavecal": 3, "extract": 5, "traceflex": 2, "cosrem": 1, "cube": 1}
 
 
 def cumulative_keys(frame_id: str, stages: List[str], cfg,

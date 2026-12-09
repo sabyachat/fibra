@@ -1,4 +1,4 @@
-"""Content of the fibra Practice Manual (fibra 0.2.8).
+"""Content of the fibra Practice Manual (fibra 0.2.9).
 
 Each chapter is a dict: id, num, title, stage, prose (HTML fragment), explorer
 (id and caption), look (list), params (parameter keys), exercises. Exercise
@@ -11,7 +11,7 @@ Markup: <p>, <code>, <em>, <strong>, <sub>, <sup>, &amp; entities; nothing else,
 so the PDF converter can follow.
 """
 
-VERSION = "0.2.8"
+VERSION = "0.2.9"
 TITLE = "fibra Practice Manual"
 SUBTITLE = "Reducing SMI-300 data of the galaxy MaNGA 12510-9102, stage by stage"
 
@@ -66,7 +66,7 @@ CHAPTERS = [
          exercises=[dict(
              id="e0", title="Run the whole reduction once",
              goal="Reduce the standard star, then the galaxy, with the settings as delivered.",
-             steps=["Install fibra (version 0.2.8 or later) with its window support: "
+             steps=["Install fibra (version 0.2.9 or later) with its window support: "
                     "<code>pip install \"fibra-ifu[gui]\"</code>. The package imports as <code>fibra</code>.",
                     "Unpack the practice archive and open a terminal in the <code>fibra_practice</code> folder. "
                     "All paths in <code>practice.yaml</code> are relative to this folder.",
@@ -221,8 +221,10 @@ CHAPTERS = [
              "every on-sky frame and decides whether to correct it.</p>"
              "<p>The night-sky lines are in every fiber. At a sky-line column, with the continuum along the "
              "dispersion removed, the cut across the slit shows the traces as they sit in this frame. fibra "
-             "fits a rigid offset of all traces against the profile model of the flat (next chapter) at the "
-             "<code>nlines</code> brightest lines and takes the median.</p>"
+             "fits a rigid offset of all traces against the profile model of the flat (next chapter) at each of the "
+             "<code>nlines</code> brightest lines and takes the median. A straight line through these offsets "
+             "along the dispersion measures a rotation of the traces; it counts as significant above three times "
+             "its error, with at least five lines, and is then corrected together with the offset.</p>"
              "<p>The consequence of the offset comes from the flat model alone: a trace of the flat profile, "
              "moved by the offset, is extracted with the unmoved apertures by the configured method, and fibra "
              "reports how much the light found in the neighbours and the fiber's own flux change. "
@@ -238,7 +240,7 @@ CHAPTERS = [
              "a fiber.</p>"),
          explorer=dict(id="traceflex", caption=(
              "Top: the trace offset measured at each of the {{tf_n_sci|d}} sky lines of the galaxy frame, their "
-             "median and its error. Bottom: the change an offset causes, computed from the flat model for the "
+             "median and its error, and the straight line through them (the rotation). Bottom: the change an offset causes, computed from the flat model for the "
              "three extraction methods (the larger of the changes in a neighbour's light and in the fiber's own "
              "flux, or either of them); the vertical line is the measured offset.")),
          look=["The {{tf_n_sci|d}} sky lines of the galaxy frame put its traces {{tf_off_sci|f3}} ± "
@@ -247,6 +249,9 @@ CHAPTERS = [
                "{{tf_boxcar_own_pct|f1}}% and the light found in each nearest neighbour by "
                "{{tf_boxcar_nb_pct|f1}}% of the fiber's flux, well above the {{tf_thr_pct|f1}}% threshold, so fibra "
                "corrected it.",
+               "The straight line through the galaxy frame's lines gives a rotation of {{tf_rot_sci|f2}} ± "
+               "{{tf_roterr_sci|f2}} rows per 1000 columns, {{tf_rotsig_sci|f1}} times its error and so "
+               "{{tf_rotdec_sci|s}}: the traces moved by the median offset alone.",
                "The standard star sits {{tf_off_std|f2}} ± {{tf_err_std|f2}} rows from its own flat, measured on "
                "only {{tf_n_std|d}} lines of its short exposure; the expected change, {{tf_xt_std_pct|f2}}%, stays "
                "below the threshold and the traces were left in place.",

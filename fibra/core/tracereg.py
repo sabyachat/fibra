@@ -87,14 +87,57 @@ def _eff_width(sig, rd):
     return np.sqrt(sig ** 2 + (0.0 if rd is None else rd ** 2 / 4.0))
 
 
+def fit_rotation(columns, offsets, x0, *, clip=3.0, iters=5):
+    """Straight line through the per-column trace offsets, ``a + theta * (x - x0)``:
+    the offset ``a`` at the reference column ``x0`` and the rotation ``theta``
+    (rows per column, the angle in radians for a small rotation), by least
+    squares with iterative clipping at ``clip`` robust deviations. The errors
+    come from the scatter of the kept offsets about the line. Returns a dict
+    (``a``, ``theta``, ``a_err``, ``theta_err``, ``rms``, ``used``) or None
+    with fewer than three columns or a column span under a tenth of the
+    columns' range."""
+    x = np.asarray(columns, float)
+    y = np.asarray(offsets, float)
+    ok = np.isfinite(x) & np.isfinite(y)
+    if ok.sum() < 3 or np.ptp(x[ok]) <= 0:
+        return None
+    keep = ok.copy()
+    for _ in range(iters):
+        if keep.sum() < 3:
+            return None
+        A = np.column_stack([np.ones(keep.sum()), x[keep] - x0])
+        coef, *_ = np.linalg.lstsq(A, y[keep], rcond=None)
+        res = y - (coef[0] + coef[1] * (x - x0))
+        s = 1.4826 * np.median(np.abs(res[keep])) if keep.sum() > 3 else np.std(res[keep])
+        new = ok & (np.abs(res) <= clip * max(s, 1e-3))
+        if new.sum() < 3 or np.array_equal(new, keep):
+            keep = new if new.sum() >= 3 else keep
+            break
+        keep = new
+    A = np.column_stack([np.ones(keep.sum()), x[keep] - x0])
+    coef, *_ = np.linalg.lstsq(A, y[keep], rcond=None)
+    res = y[keep] - A @ coef
+    dof = max(int(keep.sum()) - 2, 1)
+    rms = float(np.sqrt(np.sum(res ** 2) / dof))
+    cov = np.linalg.inv(A.T @ A) * max(rms, 1e-3) ** 2
+    return dict(a=float(coef[0]), theta=float(coef[1]), a_err=float(np.sqrt(cov[0, 0])),
+                theta_err=float(np.sqrt(cov[1, 1])), rms=rms, used=keep)
+
+
 def measure(image, coeffs, model: gc.GLModel, *, nlines=10, half=1, srange=3.0, snr=8.0,
-            widths=True, min_line_snr=20.0, cont_width=31, flat_image=None):
+            widths=True, min_line_snr=20.0, cont_width=31, flat_image=None, rot_sigma=3.0):
     """Trace offset and per-fibre width ratio of ``image`` against ``model``
     from the sky lines. Returns a dict: ``offset`` (rows, median over line
     columns), ``offset_err`` (scatter / sqrt(n)), ``per_column``,
     ``columns``, ``width_ratio`` (nfib; NaN where the lines are too faint),
     ``width_err`` (its error from the scatter over the line columns),
-    ``n_lines``; ``offset`` is None when no sky line is found. With
+    ``n_lines``; ``offset`` is None when no sky line is found. The rotation:
+    a straight line through the per-column offsets (:func:`fit_rotation`)
+    about the middle column ``x0`` gives ``offset0`` (its offset at ``x0``),
+    ``rotation`` (rows per column, i.e. radians) and their errors, and
+    ``rotation_significant`` (the rotation exceeds ``rot_sigma`` times its
+    error, judged with at least five kept lines); the widths are then measured at the traces moved by that line.
+    ``columns`` are the line columns with a measured offset. With
     ``flat_image`` the width is measured differentially: the same estimator
     on the flat's own cuts at the same columns is the reference, so what the
     profile model leaves out (the halo, traces beyond the margins) cancels."""
@@ -112,25 +155,40 @@ def measure(image, coeffs, model: gc.GLModel, *, nlines=10, half=1, srange=3.0, 
     bad_cols = mask.all(axis=0) if mask is not None else None
     cols, _ = skyline_columns(limg, cen, nlines=nlines, snr=snr, bad_cols=bad_cols,
                               level=np.where(np.isfinite(limg), data - limg, 0.0))
+    x0 = nx // 2
     out = dict(offset=None, offset_err=None, per_column=np.array([]), columns=cols,
                width_ratio=np.full(nf, np.nan), width_err=np.full(nf, np.nan),
-               n_lines=int(cols.size))
+               n_lines=int(cols.size), x0=int(x0), offset0=None, offset0_err=None,
+               rotation=None, rotation_err=None, rotation_significant=False,
+               line_residual_rms=None, line_used=np.array([], bool))
     if cols.size == 0:
         return out
     order_sp = np.argsort(cen[:, nx // 2])
     pitch = float(np.median(np.diff(cen[order_sp, nx // 2])))
     groups = gc._groups(nf, model.segment)
     R = float(model.reach)
-    off, per = gc.measure_shift(limg, cen, sig, fl, gam, R, groups, order_sp, pitch,
-                                columns=cols, half=half, srange=srange, step=0.1,
-                                bg_order=0, rd=rd)
+    off, per, used = gc.measure_shift(limg, cen, sig, fl, gam, R, groups, order_sp, pitch,
+                                      columns=cols, half=half, srange=srange, step=0.1,
+                                      bg_order=0, rd=rd, return_columns=True)
     if per.size == 0:
         return out
-    out.update(offset=float(off), per_column=per,
+    out.update(offset=float(off), per_column=per, columns=used,
                offset_err=float(1.2533 * np.std(per) / np.sqrt(per.size)) if per.size > 1 else None)
+    rot = fit_rotation(used, per, x0)
+    shift = np.full(nx, float(off))
+    if rot is not None:
+        sigr = abs(rot["theta"]) / rot["theta_err"] if rot["theta_err"] > 0 else np.inf
+        # judged only with at least five kept lines: the error comes from their scatter
+        out.update(offset0=rot["a"], offset0_err=rot["a_err"], rotation=rot["theta"],
+                   rotation_err=rot["theta_err"],
+                   rotation_significant=bool(sigr > rot_sigma and rot["used"].sum() >= 5),
+                   line_residual_rms=rot["rms"], line_used=rot["used"])
+        if out["rotation_significant"]:
+            shift = rot["a"] + rot["theta"] * (np.arange(nx) - x0)
+    out["shift"] = shift
     if widths:
-        ks, ks_err = _width_scales(limg, cen + off, sig, fl, gam, rd, R, cols, half, order_sp,
-                                   groups, pitch, min_line_snr, return_err=True)
+        ks, ks_err = _width_scales(limg, cen + shift[None, :], sig, fl, gam, rd, R, cols, half,
+                                   order_sp, groups, pitch, min_line_snr, return_err=True)
         if flat_image is not None:
             fdat = np.asarray(flat_image.data, float)
             if getattr(flat_image, "mask", None) is not None:

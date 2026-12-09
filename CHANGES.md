@@ -1,6 +1,29 @@
 # Changes
 
-## 0.2.8 (unreleased)
+## 0.2.9 (unreleased)
+
+- **Trace rotation.** The trace-flexure stage now measures, besides the
+  offset, the rotation of the science traces against the flat: a straight
+  line through the offsets measured at the individual sky lines, about the
+  middle column, by least squares with iterative 3-sigma clipping; its error
+  comes from the scatter of the lines about the line. A rotation is judged
+  significant above 3 times its error with at least five lines. When the
+  traces are corrected and the rotation is significant, the extraction moves
+  them by the fitted line (constant and linear terms of the trace
+  polynomials) instead of the median offset; with `auto` the decision uses
+  the larger offset at the frame ends. The rotation also shifts the spectra
+  along the dispersion by up to the rotation times half the slit length; this
+  is reported (TRREGDXS) and not corrected. New header cards TRREGA0,
+  TRREGROT, TRREGRER, TRREGRX0, TRREGRSG, TRREGRAP, TRREGRXT, TRREGDXS (also
+  in the QA report), TRSHROT and TRSHX0 on the extracted RSS, and the table
+  `<frame>_tracereg_lines.csv` (offset at each sky line, the fitted line,
+  kept or clipped). A cached extraction made with another offset or rotation
+  is extracted again. Stage revision of traceflex: 2.
+- On the practice set neither frame shows a significant rotation (galaxy:
+  -0.11 +- 0.10 rows per 1000 columns; standard star: +0.41 +- 0.18 from four
+  lines, too few to judge).
+
+## 0.2.8 (2026-12-07)
 
 * Wings fitted on the flat, not taken from Paper II. `profile: flat+wings`
   (optimal, legacy joint) takes each fiber's Lorentzian wing from the

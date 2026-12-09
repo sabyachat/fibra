@@ -99,14 +99,15 @@ def gl_flux_within(amp, sigma, fl, gamma, reach):
 
 def make_frames(nfib=80, nx=240, seed=0, noise=True, flat_level=20000.0, gain=1.0, rn=3.0,
                 line_fibre=36, line_col=None, line_amp=8.0, flat_shift=0.0, disc_rd=None,
-                sky_cols=(), sky_amp=0.0, sci_width=None):
+                sky_cols=(), sky_amp=0.0, sci_width=None, sci_rot=0.0):
     """Returns dict with flat, science images, truth arrays and geometry.
 
     The science has a smooth continuum per fibre (different throughputs and
     source brightness), plus a bright emission line in ``line_fibre`` only (at
     column ``line_col``, Gaussian in x of sigma 2 px), to measure leakage into
     the neighbours. ``flat_shift`` moves the science traces relative to the
-    flat (rows)."""
+    flat (rows); ``sci_rot`` rotates them too, by ``sci_rot`` rows per column
+    about the middle column."""
     rng = np.random.default_rng(seed)
     yc = layout(nfib)
     ny = int(yc[-1] + 70)
@@ -131,7 +132,8 @@ def make_frames(nfib=80, nx=240, seed=0, noise=True, flat_level=20000.0, gain=1.
         amp_sci += sky_amp * thr[:, None] * np.exp(-0.5 * ((x - sc) / 1.5) ** 2)[None, :]
     flat = render(amp_flat, cen, sigma, fl, gamma, ny, rd=rd) + 40.0
     sig_sci = sigma if sci_width is None else sigma * np.asarray(sci_width, float).reshape(-1, 1)
-    sci = render(amp_sci, cen + flat_shift, sig_sci, fl, gamma, ny, rd=rd) + 15.0
+    sci = render(amp_sci, cen + flat_shift + sci_rot * (x - nx // 2)[None, :], sig_sci, fl, gamma, ny,
+                 rd=rd) + 15.0
     if noise:
         flat = rng.poisson(np.maximum(flat * gain, 0)) / gain + rng.normal(0, rn / gain, flat.shape)
         sci = rng.poisson(np.maximum(sci * gain, 0)) / gain + rng.normal(0, rn / gain, sci.shape)

@@ -44,7 +44,15 @@ from swc import FIBRA_PRACTICE_MANUAL
 TF = json.load(open(os.path.join(FIBRA_PRACTICE_MANUAL, "data", "expected.json")))["traceflex"]
 diff = float(np.median(sh)) - TF["science"]["trregoff"]
 g = np.array(TF["curves"]["offsets"]); eff = np.abs(np.array(TF["curves"]["boxcar"]["effect"]))
-save("traceflex", dict(diff=r(diff, 3), diff_sigma=r(abs(diff) / TF["science"]["trregerr"], 2),
+# the rotation recorded by the trace-flexure stage (rows per 1000 columns)
+rot = {}
+for tag, stem in (("sci", SCI), ("std", "out/standard/mbxgpP202604250165")):
+    h = fits.getheader(stem + "_tflex.fits", 0)
+    rot.update({f"rot_{tag}": r(1e3 * h["TRREGROT"], 4), f"roterr_{tag}": r(1e3 * h["TRREGRER"], 4),
+                f"rotsig_{tag}": r(abs(h["TRREGROT"]) / h["TRREGRER"], 2),
+                f"rotend_{tag}": r(abs(h["TRREGROT"]) * max(h["TRREGRX0"], sci.shape[1] - 1 - h["TRREGRX0"]), 3),
+                f"rotdxs_{tag}": r(h["TRREGDXS"], 3), f"rotsg_{tag}": bool(h["TRREGRSG"])})
+save("traceflex", dict(**rot, diff=r(diff, 3), diff_sigma=r(abs(diff) / TF["science"]["trregerr"], 2),
                        diff_effect=r(float(np.interp(abs(diff), g, eff)), 5), arc_columns=pick, arc_shift=r(float(np.median(ash)), 3), columns=cols, ncols=len(cols), xcorr=[r(v, 3) for v in sh], xcorr_median=r(float(np.median(sh)), 3),
                        xcorr_spread=r(float(np.std(sh)), 3)))
 print("xcorr median", np.median(sh), "spread", np.std(sh))

@@ -1117,13 +1117,17 @@ def _solve_batch(N, rhs, ridge):
 
 
 def measure_shift(data, cen, sig, fl, gam, reach, groups, order_sp, pitch, *,
-                  columns, half=10, srange=4.0, step=0.25, bg_order=1, rd=None):
+                  columns, half=10, srange=4.0, step=0.25, bg_order=1, rd=None,
+                  return_columns=False):
     """Rigid offset (rows) of all traces that best fits the frame at ``columns``:
     a grid search over +-``srange`` refined by a parabola, per column, and the
-    median over columns. ``cen`` etc. are (nfib, nx) arrays."""
+    median over columns. ``cen`` etc. are (nfib, nx) arrays. With
+    ``return_columns`` the columns where an offset was measured are returned
+    as a third value (aligned with the per-column offsets)."""
     ny, nx = data.shape
     grid = np.arange(-srange, srange + 1e-9, step)
     best = []
+    used = []
     for x in columns:
         lo = max(0, x - half); hi = min(nx, x + half + 1)
         with np.errstate(all="ignore"):
@@ -1160,9 +1164,12 @@ def measure_shift(data, cen, sig, fl, gam, reach, groups, order_sp, pitch, *,
             best.append(grid[k] + step * float(np.clip(off, -1, 1)))
         else:
             best.append(grid[k])
+        used.append(int(x))
     if not best:
-        return 0.0, np.array([])
+        return (0.0, np.array([]), np.array([], int)) if return_columns else (0.0, np.array([]))
     best = np.asarray(best, float)
+    if return_columns:
+        return float(np.median(best)), best, np.asarray(used, int)
     return float(np.median(best)), best
 
 

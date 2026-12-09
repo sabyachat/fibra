@@ -880,7 +880,8 @@ def _traceflex(ctx):
                    flat_image=_flat_image(ctx))
     rec = dict(n_lines=r["n_lines"], offset=r["offset"], offset_err=r["offset_err"],
                applied=False, decision="none", effect=None, width_ratio=r["width_ratio"],
-               width_tol=None, flagged=np.array([], int))
+               width_tol=None, flagged=np.array([], int), measure=r, rot_applied=False,
+               rot_effect=None, rot_dx=None)
     if r["offset"] is None:
         print(f"[traceflex] {ctx.name}: no sky lines found; trace offset and widths not measured")
         rec["decision"] = "no sky lines"
@@ -898,20 +899,46 @@ def _traceflex(ctx):
           f"(median of {r['per_column'].size} sky lines). Expected from the flat model at this "
           f"offset ({meth}): the nearest neighbours' light changes by {100 * nb:.2f}% of the "
           f"fiber's flux and its own flux by {100 * xt['own']:+.2f}%")
+    # rotation: the offset changing linearly along the dispersion
+    rot, sig_rot = r.get("rotation"), bool(r.get("rotation_significant"))
+    eff_tot = eff
+    if rot is not None:
+        ny_, nx_ = np.asarray(ctx.img.data).shape
+        x0 = int(r["x0"])
+        span = max(x0, nx_ - 1 - x0)
+        cy = np.array([np.polyval(c, x0) for c in coeffs])
+        dx = abs(rot) * 0.5 * float(np.ptp(cy))
+        a0 = float(r["offset0"])
+        worst = max(abs(a0 - rot * x0), abs(a0 + rot * (nx_ - 1 - x0)))
+        xt_r = tr.expected_crosstalk(glm, coeffs, method=meth, offset=abs(rot) * span, lower=lo, upper=hi)
+        rec.update(rot_effect=tr.effect(xt_r), rot_dx=dx)
+        if sig_rot:
+            eff_tot = max(eff, tr.effect(tr.expected_crosstalk(glm, coeffs, method=meth, offset=worst,
+                                                               lower=lo, upper=hi)))
+        print(f"[traceflex] {ctx.name}: rotation {rot * 1e3:+.4f} +- {r['rotation_err'] * 1e3:.4f} rows per "
+              f"1000 columns ({rot * 180 / np.pi * 3600:+.1f} arcsec) about column {x0}, "
+              f"{'significant' if sig_rot else 'not significant'} "
+              f"({abs(rot) / r['rotation_err'] if r['rotation_err'] else float('inf'):.1f} sigma; offset at "
+              f"column {x0} {a0:+.3f} rows, scatter of the lines about the line {r['line_residual_rms']:.3f}); "
+              f"at the frame ends the rotation alone moves the traces by {abs(rot) * span:.3f} rows "
+              f"(expected change {100 * rec['rot_effect']:.2f}%) and the spectra along the dispersion "
+              f"by up to {dx:.2f} px at the slit ends")
     thr = float(getattr(p, "threshold", 0.005))
     do, how = False, mode
+    what = (f"by {r['offset0']:+.3f} rows at column {r['x0']} and a rotation of {rot * 1e3:+.4f} rows per "
+            f"1000 columns" if sig_rot else f"by {r['offset']:+.3f} rows")
     if mode == "yes":
         do = True
     elif mode == "auto":
-        do = eff > thr
+        do = eff_tot > thr
     elif mode == "ask":
-        ans = _ask_yes_no(f"[traceflex] correct {ctx.name} by {r['offset']:+.3f} rows? [y/N] ")
+        ans = _ask_yes_no(f"[traceflex] correct {ctx.name} {what}? [y/N] ")
         if ans is None:
-            do, how = eff > thr, "auto (no terminal to ask)"
+            do, how = eff_tot > thr, "auto (no terminal to ask)"
         else:
             do, how = ans, "user"
-    rec.update(applied=bool(do), decision=how)
-    print(f"[traceflex] {ctx.name}: {'corrected' if do else 'not corrected'} ({how}"
+    rec.update(applied=bool(do), decision=how, rot_applied=bool(do and sig_rot), effect_total=eff_tot)
+    print(f"[traceflex] {ctx.name}: {'corrected ' + what if do else 'not corrected'} ({how}"
           f"{'; threshold %.2f%%' % (100 * thr) if how.startswith('auto') else ''})")
     # width (defocus) check: measured, not modelled; flag beyond the tolerable change
     tol = float(getattr(p, "width_tolerance", 0.01))
@@ -943,30 +970,39 @@ def _traceflex(ctx):
 
 
 def _applied_shift(img):
-    """The trace shift the traceflex stage asks the extraction to apply (0 when none)."""
+    """The trace shift the traceflex stage asks the extraction to apply, as
+    ``(a, theta, x0)``: the traces move by ``a + theta * (x - x0)`` rows at
+    column x; (0, 0, 0) when none."""
     h = getattr(img, "header", None)
     try:
         if h is not None and bool(h.get("TRREGAPP", False)) and "TRREGOFF" in h:
-            return float(h["TRREGOFF"])
+            if bool(h.get("TRREGRAP", False)) and "TRREGA0" in h and "TRREGROT" in h:
+                return float(h["TRREGA0"]), float(h["TRREGROT"]), float(h.get("TRREGRX0", 0.0))
+            return float(h["TRREGOFF"]), 0.0, 0.0
     except (TypeError, ValueError):
         pass
-    return 0.0
+    return 0.0, 0.0, 0.0
 
 
 def _registered_coeffs(ctx, coeffs):
     """The traces to extract this frame with: the trace solution moved by the
-    offset the traceflex stage measured, when it decided to correct it."""
-    h = getattr(ctx.img, "header", None)
-    try:
-        if h is not None and bool(h.get("TRREGAPP", False)) and "TRREGOFF" in h:
-            off = float(h["TRREGOFF"])
-            out = np.asarray(coeffs, float).copy()
-            out[:, -1] += off
-            print(f"[extract] traces moved by {off:+.3f} rows (trace flexure, traceflex stage)")
-            return out
-    except (TypeError, ValueError):
-        pass
-    return coeffs
+    offset (and the rotation, when significant) the traceflex stage measured,
+    when it decided to correct it. The trace polynomials get ``a - theta * x0``
+    on their constant and ``theta`` on their linear coefficient."""
+    a, th, x0 = _applied_shift(ctx.img)
+    if a == 0.0 and th == 0.0:
+        return coeffs
+    out = np.asarray(coeffs, float).copy()
+    if th != 0.0 and out.shape[1] < 2:
+        out = np.column_stack([np.zeros(len(out)), out])
+    out[:, -1] += a - th * x0
+    if th != 0.0:
+        out[:, -2] += th
+        print(f"[extract] traces moved by {a:+.3f} rows at column {x0:.0f} and rotated by "
+              f"{th * 1e3:+.4f} rows per 1000 columns (trace flexure, traceflex stage)")
+    else:
+        print(f"[extract] traces moved by {a:+.3f} rows (trace flexure, traceflex stage)")
+    return out
 
 
 def _record_traceflex(ctx, prod, rec):
@@ -982,6 +1018,17 @@ def _record_traceflex(ctx, prod, rec):
             if rec["offset_err"] is not None:
                 h["TRREGERR"] = (round(float(rec["offset_err"]), 4), "trace offset error (rows)")
             h["TRREGXT"] = (round(float(rec["effect"]), 5), "expected cross-talk change")
+            m = rec.get("measure") or {}
+            if m.get("rotation") is not None:
+                h["TRREGA0"] = (round(float(m["offset0"]), 4), "offset at TRREGRX0, line fit (rows)")
+                h["TRREGROT"] = (float("%.4e" % m["rotation"]), "trace rotation (rows/col = rad)")
+                h["TRREGRER"] = (float("%.4e" % m["rotation_err"]), "trace rotation error")
+                h["TRREGRX0"] = (int(m["x0"]), "reference column of rotation")
+                h["TRREGRSG"] = (bool(m["rotation_significant"]), "rotation significant")
+                h["TRREGRAP"] = (bool(rec.get("rot_applied")), "rotation corrected")
+                if rec.get("rot_effect") is not None:
+                    h["TRREGRXT"] = (round(float(rec["rot_effect"]), 5), "rotation change at frame ends")
+                    h["TRREGDXS"] = (round(float(rec["rot_dx"]), 4), "rotation shift along disp. (px)")
         h["TRREGAPP"] = (bool(rec["applied"]), "trace offset corrected")
         h["TRREGHOW"] = (str(rec["decision"])[:40], "trace flexure decision")
         if rec["width_tol"] is not None:
@@ -995,9 +1042,14 @@ def _record_traceflex(ctx, prod, rec):
     except Exception:
         pass
     off = rec["offset"]
+    m = rec.get("measure") or {}
+    rtxt = ""
+    if off is not None and m.get("rotation") is not None:
+        rtxt = (f", rotation {m['rotation'] * 1e3:+.4f} +- {m['rotation_err'] * 1e3:.4f} rows per 1000 "
+                f"columns ({'corrected' if rec.get('rot_applied') else 'not corrected'})")
     prod = prod.log("trace flexure: "
                   + ("no sky lines" if off is None else
-                     f"offset {off:+.3f} rows from {rec['n_lines']} sky lines, expected cross-talk "
+                     f"offset {off:+.3f} rows from {rec['n_lines']} sky lines{rtxt}, expected cross-talk "
                      f"change {100 * rec['effect']:.2f}%, {'corrected' if rec['applied'] else 'not corrected'}"
                      f" ({rec['decision']}); width check: {rec['flagged'].size} fiber(s) beyond "
                      f"+-{100 * (rec['width_tol'] or 0):.1f}%"))
@@ -1016,6 +1068,20 @@ def _record_traceflex(ctx, prod, rec):
                     fh.write(f"{i + 1},{w:.4f},{e:.4f},{int(i in fl)}\n")
         except Exception as e:
             print(f"[traceflex] QA table not written ({e})")
+        try:                       # the offset at each sky line and the fitted line
+            path = os.path.join(ctx.out, f"{ctx.name}_tracereg_lines.csv")
+            cols, per = np.asarray(m.get("columns", [])), np.asarray(m.get("per_column", []))
+            used = np.asarray(m.get("line_used", np.ones(per.size, bool)), bool)
+            with open(path, "w") as fh:
+                if m.get("rotation") is not None:
+                    fh.write(f"# offset {m['offset0']:+.4f} rows at column {m['x0']}, rotation "
+                             f"{m['rotation']:+.4e} +- {m['rotation_err']:.4e} rows per column\n")
+                fh.write("column,offset,line_fit,used\n")
+                for k, (c, o) in enumerate(zip(cols, per)):
+                    lf = (m["offset0"] + m["rotation"] * (c - m["x0"])) if m.get("rotation") is not None else off
+                    fh.write(f"{int(c)},{o:.4f},{lf:.4f},{int(used[k]) if used.size == per.size else 1}\n")
+        except Exception as e:
+            print(f"[traceflex] line table not written ({e})")
     return prod
 
 
@@ -1076,7 +1142,10 @@ def _extract(ctx):
     ctx.rss = _post_extract(ctx, ctx.rss, sci_coeffs, apset, aploss, crosstalk=not is_joint)
     ctx.rss = _apply_exclusions(ctx.rss, apset)
     try:                           # the trace shift used, so a reused product can be checked
-        ctx.rss.header["TRSHIFT"] = (round(_applied_shift(ctx.img), 4), "trace shift used (rows)")
+        a_, th_, x0_ = _applied_shift(ctx.img)
+        ctx.rss.header["TRSHIFT"] = (round(a_, 4), "trace shift used (rows)")
+        ctx.rss.header["TRSHROT"] = (float("%.4e" % th_), "trace rotation used (rows/col)")
+        ctx.rss.header["TRSHX0"] = (int(x0_), "reference column of TRSHROT")
     except Exception:
         pass
     _write_aperture_fractions(ctx, ctx.rss, ctx.name)
@@ -2296,17 +2365,18 @@ def run_pipeline(cfg, spec, fm, frames, stages, out, *, ext=0, arc=None, std=Non
                 # the trace-flexure decision can differ between runs with the same
                 # parameters (traceflex.apply: ask, or the stage rerun alone): a
                 # cached extraction made with another trace shift is not reused
-                want = _applied_shift(ctx.img)
+                wa, wt, _ = _applied_shift(ctx.img)
                 try:
                     from astropy.io import fits as _fits
                     _h = _fits.getheader(store.get(name, "extract")["path"], 0)
-                    _old = float(_h["TRSHIFT"]) if "TRSHIFT" in _h else None
+                    _old = (float(_h["TRSHIFT"]), float(_h.get("TRSHROT", 0.0))) if "TRSHIFT" in _h else None
                 except Exception:
                     _old = None
-                if _old is None or abs(_old - want) > 1e-4:
-                    emit("warn", msg=f"{name}: the cached extraction used a trace shift of "
-                                     f"{'an unknown' if _old is None else f'{_old:+.4f}'} rows, the "
-                                     f"trace-flexure decision now {want:+.4f}; extracting again")
+                if _old is None or abs(_old[0] - wa) > 1e-4 or abs(_old[1] - wt) > 1e-8:
+                    emit("warn", msg=f"{name}: the cached extraction used another trace shift "
+                                     f"({'unknown' if _old is None else f'{_old[0]:+.4f} rows, rotation {_old[1]:+.3e}'}) "
+                                     f"than the trace-flexure decision now ({wa:+.4f} rows, rotation "
+                                     f"{wt:+.3e}); extracting again")
                     recompute = True
             if recompute and stage not in ("detproc", "cosrem", "traceflex"):
                 action = "compute"

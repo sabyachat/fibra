@@ -675,8 +675,18 @@ this frame.
 
 * *Offset*: a rigid offset of all traces, fitted with the profile model of the
   flat (`joint_glprofile.npz`, built once from the trace flat, for every
-  extraction method) at the `nlines` brightest lines; the median and its
-  error are reported.
+  extraction method) at each of the `nlines` brightest lines; the median and
+  its error are reported.
+* *Rotation*: a straight line through the offsets of the individual lines,
+  `a + theta (x - x0)` about the middle column `x0`, by least squares with
+  iterative 3-sigma clipping; its error comes from the scatter of the lines
+  about the line. It is significant above 3 times its error with at least
+  five lines. A significant rotation is corrected together with the offset
+  (the traces move by the fitted line); with `auto` the decision then uses
+  the larger offset at the frame ends. A rotation also moves the spectra
+  along the dispersion, by up to the rotation times half the slit length
+  (`TRREGDXS`); that shift is reported, not corrected here. The offset at
+  every line and the fitted line are in `<frame>_tracereg_lines.csv`.
 * *Expected cross-talk*: a unit trace of the flat profile, moved by that
   offset, is extracted with the unmoved profiles by the configured method; the
   change of the light found in the neighbours and of the trace's own flux is
@@ -694,7 +704,9 @@ this frame.
   `<frame>_tracereg.csv` gives `fiber, width_ratio, width_err, flagged`. Mitigation: exclude them (`fiber, exclude`) or shrink their
   apertures in `extract.aperture_file`.
 * *Record*: header cards `TRREGOFF`, `TRREGERR`, `TRREGN`, `TRREGXT`,
-  `TRREGAPP`, `TRREGHOW`, `TRWIDMED`, `TRWIDTOL`, `TRWIDNFL`, `TRWIDFL` on the
+  `TRREGAPP`, `TRREGHOW`, the rotation cards `TRREGA0`, `TRREGROT`,
+  `TRREGRER`, `TRREGRX0`, `TRREGRSG`, `TRREGRAP`, `TRREGRXT`, `TRREGDXS`, and
+  `TRWIDMED`, `TRWIDTOL`, `TRWIDNFL`, `TRWIDFL` on the
   `<frame>_tflex.fits` image (carried into every later product); a history
   line; `<frame>_tracereg.csv` (width ratio and flag per fibre); the QA table
   picks up the offset, the decision and the flagged count.

@@ -18,6 +18,7 @@ from fibra.core import glcomb as gc, tracereg as tr            # noqa: E402
 
 NF, NX = 48, 120
 SKY = (25, 50, 75, 95)
+SKY7 = (22, 35, 48, 61, 74, 87, 98)             # enough lines to judge a rotation
 
 
 def _write(path, data):
@@ -52,6 +53,73 @@ def test_registration_offset_and_widths_from_sky_lines(regframes):
     F0 = sg.make_frames(nfib=NF, nx=NX, seed=0, noise=False)
     r0 = tr.measure(Image2D(data=F0["sci"]), F0["coeffs"], m)
     assert r0["offset"] is None and r0["n_lines"] == 0
+
+
+def test_fit_rotation_line_with_an_outlier():
+    x = np.array([100., 400., 700., 1000., 1300., 1600., 1900.])
+    y = 1.0 + 2e-4 * (x - 1000.0)
+    y[3] += 0.8                                                    # a bad line
+    f = tr.fit_rotation(x, y, 1000.0)
+    assert abs(f["a"] - 1.0) < 1e-6 and abs(f["theta"] - 2e-4) < 1e-9
+    assert not f["used"][3] and f["used"].sum() == 6
+    assert tr.fit_rotation(x[:2], y[:2], 1000.0) is None
+
+
+def test_registration_measures_a_rotation(regframes):
+    """Science traces moved by 0.4 rows and rotated by 1.5 rows over the frame:
+    both measured; no rotation when the traces only move."""
+    F, m = regframes
+    rot = 1.5 / NX
+    Fr = sg.make_frames(nfib=NF, nx=NX, seed=0, line_fibre=20, flat_shift=0.4, sci_rot=rot,
+                        sky_cols=SKY7, sky_amp=3000.0)
+    r = tr.measure(Image2D(data=Fr["sci"]), Fr["coeffs"], m, flat_image=Image2D(data=Fr["flat"]))
+    assert r["rotation_significant"], r
+    assert abs(r["rotation"] - rot) < 0.15 * rot, (r["rotation"], rot)
+    assert abs(r["offset0"] - 0.4) < 0.03, r["offset0"]
+    assert r["x0"] == NX // 2 and len(r["columns"]) >= 5
+    # the measured line puts the traces back: offsets at the line columns
+    pred = r["offset0"] + r["rotation"] * (np.asarray(r["columns"]) - r["x0"])
+    true = 0.4 + rot * (np.asarray(r["columns"]) - NX // 2)
+    assert np.max(np.abs(pred - true)) < 0.05
+    # widths are measured at the rotated traces: not biased
+    assert abs(np.nanmedian(np.delete(r["width_ratio"], [10])) - 1) < 0.01
+    # a pure offset with the same lines: no significant rotation
+    F7 = sg.make_frames(nfib=NF, nx=NX, seed=0, line_fibre=20, flat_shift=0.4, sky_cols=SKY7, sky_amp=3000.0)
+    r0 = tr.measure(Image2D(data=F7["sci"]), F7["coeffs"], m)
+    assert not r0["rotation_significant"], (r0["rotation"], r0["rotation_err"])
+    assert abs(r0["rotation"]) * (NX // 2) < 0.05
+    # four lines are too few to judge a rotation
+    r4 = tr.measure(Image2D(data=F["sci"]), F["coeffs"], m)
+    assert r4["rotation"] is not None and not r4["rotation_significant"]
+
+
+def test_pipeline_applies_the_rotation(regframes):
+    """traceflex records the rotation, and the extraction moves the traces by
+    the fitted line (TRSHIFT, TRSHROT)."""
+    from fibra.instrument import get_spectrograph
+    from fibra import pipeline as pl
+    rot = 1.5 / NX
+    Fr = sg.make_frames(nfib=NF, nx=NX, seed=0, line_fibre=20, flat_shift=0.4, sci_rot=rot,
+                        sky_cols=SKY7, sky_amp=3000.0)
+    with tempfile.TemporaryDirectory() as d:
+        fp, sp = (os.path.join(d, n) for n in ("flat.fits", "sci.fits"))
+        _write(fp, Fr["flat"]); _write(sp, Fr["sci"])
+        out = os.path.join(d, "out"); os.makedirs(out)
+        cfg = _reg_cfg(fp, "auto")
+        with contextlib.redirect_stdout(io.StringIO()):
+            pl.run_pipeline(cfg, get_spectrograph("smi"), None, [sp], ["detproc", "traceflex", "extract"], out)
+        h = fits.getheader(os.path.join(out, "sci_tflex.fits"))
+        assert h["TRREGAPP"] and h["TRREGRAP"] and h["TRREGRSG"]
+        assert abs(h["TRREGROT"] - rot) < 0.15 * rot and abs(h["TRREGA0"] - 0.4) < 0.03
+        hr = fits.getheader(os.path.join(out, "sci_rss.fits"))
+        assert abs(hr["TRSHROT"] - h["TRREGROT"]) < 1e-8 and abs(hr["TRSHIFT"] - h["TRREGA0"]) < 1e-3
+        assert os.path.exists(os.path.join(out, "sci_tracereg_lines.csv"))
+        # the moved traces follow the rotated science traces
+        co = pl._registered_coeffs(type("C", (), {"img": type("I", (), {"header": h})()})(), Fr["coeffs"])
+        xs = np.arange(NX)
+        moved = np.array([np.polyval(c, xs) for c in co])
+        truth = Fr["cen"] + 0.4 + rot * (xs - NX // 2)[None, :]
+        assert np.max(np.abs(moved - truth)) < 0.12
 
 
 def test_expected_crosstalk_and_tolerable_width(regframes):
@@ -113,7 +181,7 @@ def test_pipeline_traceflex_recorded(regframes, monkeypatch):
         assert h["TRREGHOW"] == "user" and h["TRREGN"] == len(SKY)
         assert h["TRREGXT"] > 0 and "TRWIDTOL" in h
         assert h["TRWIDNFL"] >= 1 and "31" in h["TRWIDFL"].split(",")
-        assert "Expected from the flat model" in log and "corrected (user" in log
+        assert "Expected from the flat model" in log and "corrected by" in log and "(user" in log
         assert "traces moved by" in log                       # extract applies the decision
         assert "trace flexure" in " ".join(str(x) for x in h.get("HISTORY", []))
         tab = open(os.path.join(out, "sci_tracereg.csv")).read()

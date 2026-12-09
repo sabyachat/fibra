@@ -389,14 +389,18 @@ def sec_wave():
 
 
 # ---------------------------------------------------------------- trace flexure
+TF_CARDS = ("TRREGN", "TRREGOFF", "TRREGERR", "TRREGXT", "TRREGAPP", "TRREGHOW", "TRREGA0", "TRREGROT",
+            "TRREGRER", "TRREGRX0", "TRREGRSG", "TRREGRAP", "TRREGRXT", "TRREGDXS", "TRWIDMED", "TRWIDTOL",
+            "TRWIDNFL", "TRWIDFL")
+
+
 def sec_traceflex():
     from fibra.core import tracereg as tr
     out = {}
     for target, stem in (("science", SCI), ("standard", STD)):
         h = fits.getheader(prod(target, "_tflex"), 0)
-        d = {k.lower(): h.get(k) for k in ("TRREGN", "TRREGOFF", "TRREGERR", "TRREGXT", "TRREGAPP",
-                                          "TRREGHOW", "TRWIDMED", "TRWIDTOL", "TRWIDNFL", "TRWIDFL")}
-        out[target] = {k: (v if not isinstance(v, float) else r(v, 5)) for k, v in d.items()}
+        d = {k.lower(): h.get(k) for k in TF_CARDS}
+        out[target] = {k: (v if not isinstance(v, float) else float("%.5g" % v)) for k, v in d.items()}
     # per-line offsets and the expected change against the offset, from the flat model
     cfg = config("science")
     pe = cfg.extract
@@ -406,7 +410,18 @@ def sec_traceflex():
     flat = detproc(FLAT)
     m = quiet(tr.measure, img, co, glm, nlines=int(cfg.traceflex.nlines), flat_image=flat)
     out["lines"] = dict(columns=[int(c) for c in m["columns"]], offsets=rl(m["per_column"], 4),
-                        offset=r(m["offset"], 4), err=r(m["offset_err"], 4))
+                        offset=r(m["offset"], 4), err=r(m["offset_err"], 4), x0=int(m["x0"]),
+                        offset0=r(m["offset0"], 4), rotation=float("%.5e" % m["rotation"]),
+                        rotation_err=float("%.5e" % m["rotation_err"]),
+                        significant=bool(m["rotation_significant"]),
+                        used=[bool(v) for v in m["line_used"]])
+    old = os.path.join(PARTS, "traceflex.json")         # the curves come from the flat model alone
+    if os.path.exists(old) and "curves" in json.load(open(old)) and os.environ.get("FIBRA_TF_CURVES") != "redo":
+        prev = json.load(open(old))
+        out.update(curves=prev["curves"], method=str(pe.method), threshold=float(cfg.traceflex.threshold),
+                   width_tolerance=float(cfg.traceflex.width_tolerance), width_ratio=rl(m["width_ratio"], 4))
+        save_part("traceflex", out)
+        return
     wr = np.asarray(m["width_ratio"], float)
     out["width_ratio"] = rl(wr, 4)
     grid = np.round(np.arange(-2.5, 2.5001, 0.1), 3)
@@ -783,6 +798,14 @@ def sec_answers():
              tf_nflag=s_["trwidnfl"], tf_flagged=(s_["trwidfl"] or "none").replace(",", ", "),
              tf_wtol_pct=100 * s_["trwidtol"], tf_thr_pct=100 * tf["threshold"],
              tf_nwid=int(np.sum(np.isfinite(np.array(tf["width_ratio"], float)))))
+    for tag, d in (("sci", s_), ("std", t_)):
+        A[f"tf_rot_{tag}"] = 1e3 * d["trregrot"]
+        A[f"tf_roterr_{tag}"] = 1e3 * d["trregrer"]
+        A[f"tf_rotsig_{tag}"] = abs(d["trregrot"]) / d["trregrer"]
+        A[f"tf_a0_{tag}"] = d["trrega0"]
+        A[f"tf_dxs_{tag}"] = d["trregdxs"]
+        A[f"tf_rotxt_{tag}_pct"] = 100 * d["trregrxt"]
+        A[f"tf_rotdec_{tag}"] = "significant" if d["trregrsg"] else "not significant"
     # the change at the measured offset, by method, interpolated on the curves
     g = np.array(tf["curves"]["offsets"])
     for m in ("boxcar", "optimal", "joint"):
