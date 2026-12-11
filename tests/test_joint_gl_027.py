@@ -470,3 +470,35 @@ def test_disc_core_auto_and_extraction(tmp_path):
     m2 = gc.GLModel.load(p)
     assert m2.core == "disc" and np.allclose(m2.c_rd, m.c_rd)
     assert np.allclose(m2.disc([5, 30]), m.disc([5, 30]))
+
+
+def test_disc_radius_per_trace_and_flag():
+    """A fibre at the slit end with a smaller disc radius than the rest, and
+    an interior fibre with a larger one: the per-trace radius fit (several
+    adjacent cuts, inside the whole-slit model) recovers both radii, lowers
+    the flat residual around them, and the radius along the slit alone leaves
+    them with a residual that the QA flags."""
+    odd = {NF - 1: 3.8, 26: 6.3}
+    kw = dict(nfib=NF, nx=48, seed=2, line_fibre=LINE, disc_rd=5.0, disc_rd_trace=odd)
+    F = sg.make_frames(**kw)
+    fit = lambda **k: gc.fit_flat(F["flat"], F["coeffs"], ncuts=3, half=4, wings="flat",
+                                  core="disc", verbose=False, **k)
+    mt = fit(trace_disc=True, disc_cuts=5)
+    ms = fit(trace_disc=False, flag_resid=0.01)
+    rt = mt.disc([24])[:, 0]; rs = ms.disc([24])[:, 0]
+    for i, r in odd.items():
+        assert abs(rt[i] - r) < 0.25, (i, rt[i], r)
+        assert abs(rs[i] - r) > 0.5, (i, rs[i], r)
+    live = np.array([i for i in range(NF) if i not in odd and i != 10])
+    assert abs(np.median(rt[live]) - 5.0) < 0.1
+    tt = np.nanmedian(mt.cuts["trace_resid"], axis=0)
+    ts = np.nanmedian(ms.cuts["trace_resid"], axis=0)
+    for i in odd:
+        assert tt[i] < 0.5 * ts[i], (i, tt[i], ts[i])
+        assert i in set(ms.cuts["flagged"].tolist())
+    assert int(mt.cuts["disc_trace"]) == 1 and int(ms.cuts["disc_trace"]) == 0
+    assert mt.cuts["rd_slit"].shape == mt.cuts["slit_rd"].shape
+    # the nearly dead fibre (2% throughput) is weakly constrained: the pull
+    # holds it near the slit radius in at least a cut, and its radius stays near 5
+    assert mt.cuts["rd_pulled"][:, 10].any()
+    assert abs(rt[10] - 5.0) < 0.6

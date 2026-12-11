@@ -1,4 +1,4 @@
-"""Content of the fibra Practice Manual (fibra 0.2.9).
+"""Content of the fibra Practice Manual (fibra 0.2.10).
 
 Each chapter is a dict: id, num, title, stage, prose (HTML fragment), explorer
 (id and caption), look (list), params (parameter keys), exercises. Exercise
@@ -11,7 +11,7 @@ Markup: <p>, <code>, <em>, <strong>, <sub>, <sup>, &amp; entities; nothing else,
 so the PDF converter can follow.
 """
 
-VERSION = "0.2.9"
+VERSION = "0.2.10"
 TITLE = "fibra Practice Manual"
 SUBTITLE = "Reducing SMI-300 data of the galaxy MaNGA 12510-9102, stage by stage"
 
@@ -66,7 +66,7 @@ CHAPTERS = [
          exercises=[dict(
              id="e0", title="Run the whole reduction once",
              goal="Reduce the standard star, then the galaxy, with the settings as delivered.",
-             steps=["Install fibra (version 0.2.9 or later) with its window support: "
+             steps=["Install fibra (version 0.2.10 or later) with its window support: "
                     "<code>pip install \"fibra-ifu[gui]\"</code>. The package imports as <code>fibra</code>.",
                     "Unpack the practice archive and open a terminal in the <code>fibra_practice</code> folder. "
                     "All paths in <code>practice.yaml</code> are relative to this folder.",

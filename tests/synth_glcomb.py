@@ -99,7 +99,7 @@ def gl_flux_within(amp, sigma, fl, gamma, reach):
 
 def make_frames(nfib=80, nx=240, seed=0, noise=True, flat_level=20000.0, gain=1.0, rn=3.0,
                 line_fibre=36, line_col=None, line_amp=8.0, flat_shift=0.0, disc_rd=None,
-                sky_cols=(), sky_amp=0.0, sci_width=None, sci_rot=0.0):
+                sky_cols=(), sky_amp=0.0, sci_width=None, sci_rot=0.0, disc_rd_trace=None):
     """Returns dict with flat, science images, truth arrays and geometry.
 
     The science has a smooth continuum per fibre (different throughputs and
@@ -107,7 +107,8 @@ def make_frames(nfib=80, nx=240, seed=0, noise=True, flat_level=20000.0, gain=1.
     column ``line_col``, Gaussian in x of sigma 2 px), to measure leakage into
     the neighbours. ``flat_shift`` moves the science traces relative to the
     flat (rows); ``sci_rot`` rotates them too, by ``sci_rot`` rows per column
-    about the middle column."""
+    about the middle column. ``disc_rd_trace`` {trace: radius}: traces whose
+    disc radius differs from ``disc_rd``."""
     rng = np.random.default_rng(seed)
     yc = layout(nfib)
     ny = int(yc[-1] + 70)
@@ -117,6 +118,8 @@ def make_frames(nfib=80, nx=240, seed=0, noise=True, flat_level=20000.0, gain=1.
     if disc_rd:                        # flat-topped cores: disc radius disc_rd, sigma ~0.4 x
         sigma = 0.4 * sigma
         rd = np.full((nfib, nx), float(disc_rd))
+        for i, r in (disc_rd_trace or {}).items():
+            rd[i] = float(r)
     x = np.arange(nx)
     lamp = 1.0 + 0.3 * np.cos(2 * np.pi * x / nx)
     thr = 0.8 + 0.4 * rng.random(nfib)

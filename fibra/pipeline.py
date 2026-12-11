@@ -341,7 +341,8 @@ def joint_model_for(ctx, *, flat_img=None, flat_coeffs=None, verbose=True, light
         h.update(np.ascontiguousarray(np.asarray(flat_img.data, np.float32)).tobytes())
     keys = ("joint_wings", "wing_fl", "wing_gamma", "joint_segment", "joint_ncuts",
             "joint_cut_half", "joint_order", "joint_reach", "joint_wing_floor",
-            "joint_background", "joint_slit_order", "joint_halo", "joint_halo_q", "joint_core")
+            "joint_background", "joint_slit_order", "joint_halo", "joint_halo_q", "joint_core",
+            "joint_trace_disc", "joint_disc_cuts", "joint_disc_prior", "joint_flag_resid")
     ncuts = int(p.joint_ncuts)
     jorder = int(p.joint_order)
     if light:
@@ -404,7 +405,11 @@ def joint_model_for(ctx, *, flat_img=None, flat_coeffs=None, verbose=True, light
                             slit_order=int(getattr(p, "joint_slit_order", 2)),
                             halo=bool(getattr(p, "joint_halo", True)),
                             halo_q=float(getattr(p, "joint_halo_q", 0.53)),
-                            core=str(getattr(p, "joint_core", "auto") or "auto"))
+                            core=str(getattr(p, "joint_core", "auto") or "auto"),
+                            trace_disc=bool(getattr(p, "joint_trace_disc", True)),
+                            disc_cuts=int(getattr(p, "joint_disc_cuts", 5)),
+                            disc_prior=float(getattr(p, "joint_disc_prior", 0.5)),
+                            flag_resid=float(getattr(p, "joint_flag_resid", 0.025)))
         model.wings = wings
         try:
             model.save(cache)

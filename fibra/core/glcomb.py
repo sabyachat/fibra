@@ -849,11 +849,196 @@ def fit_cut_slit(prof, cen0, *, pitch, segment=16, slit_order=2, rounds=2, halo=
     return st
 
 
+def trace_residuals(prof, model, cen, pitch):
+    """Residual rms of a cut model around every trace, as a fraction of the
+    cut's peak: rows within +- pitch/2 of the trace centre. ``cen`` in the
+    order of the returned values."""
+    rows = np.arange(prof.size, dtype=float)
+    pk = float(np.nanmax(prof))
+    out = np.full(np.size(cen), np.nan)
+    d = prof - model
+    for i, c in enumerate(np.asarray(cen, float)):
+        sel = (np.abs(rows - c) <= 0.5 * pitch) & np.isfinite(d)
+        if sel.sum() >= 3:
+            out[i] = float(np.sqrt(np.mean(d[sel] ** 2))) / pk
+    return out
+
+
+def refine_trace_discs(data, coeffs, x, st, *, pitch, half=10, ncut=5, segment=16, prior=0.5,
+                       q=0.53, usable=None, edge=5, max_nfev=60):
+    """Disc radius, centre offset and core width per trace, fitted together
+    over ``ncut`` adjacent cuts around column ``x``, inside the whole-slit
+    model of that column (:func:`fit_cut_slit` result ``st``).
+
+    The whole-slit fit takes the disc radius from a smooth function along the
+    slit; a trace whose fibre face images smaller or larger than that function
+    (a fibre at the slit end, say) keeps a residual that its centre and width
+    cannot absorb. Here every trace has its own radius. The cuts are
+    ``2 half + 1`` columns wide and contiguous; their parameters (radius,
+    centre offset from the trace, core width) are shared, the amplitudes are
+    free per cut, and the wings, halo and constant are those of ``st``, so a
+    single cut, whose radius and width trade off, does not decide the radius
+    alone. The traces are solved in groups of ``segment`` with the light of
+    the other traces held fixed, in two passes with the group edges shifted by
+    half a group. A Gaussian pull of width ``prior`` (rows) toward the slit
+    function, and of the same width toward the core width of the whole-slit
+    fit, keeps the radius and width of a trace the flat does not constrain
+    (the information from the flat on its radius below that of the pull) near
+    the whole-slit values; ``prior`` <= 0 = no pull. ``coeffs`` the trace polynomials
+    in slit order (the order of ``st``); ``usable`` (nx,) bool, columns a cut
+    may use. Returns dict(rd, rd_slit, rd_err, rd_data_err, pulled, sigma,
+    dmu, columns, resid) with the per-trace values in slit order; ``resid`` is
+    the residual rms around each trace (fraction of the peak, rms over the
+    cuts) with the per-trace radii."""
+    from scipy.optimize import least_squares
+    data = np.asarray(data, float)
+    ny, nx = data.shape
+    nf = len(coeffs)
+    rows = np.arange(ny, dtype=float)
+    w2 = int(2 * half + 1)
+    ncut = int(max(1, ncut))
+    xs = [int(x) + int(round((j - 0.5 * (ncut - 1)) * w2)) for j in range(ncut)]
+    lo_x, hi_x = half, nx - 1 - half
+    xs = np.unique(np.clip(xs, lo_x, hi_x))
+    if usable is not None:
+        u = np.asarray(usable, bool)
+        xs = np.array([c for c in xs if u[c]], int) if u[xs].any() else xs
+    K = xs.size
+    P = []
+    for c in xs:
+        with np.errstate(all="ignore"):
+            P.append(np.nanmedian(data[:, max(0, c - half):min(nx, c + half + 1)], axis=1))
+    P = np.array(P)
+    C = np.array([[np.polyval(cc, c) for cc in coeffs] for c in xs])     # (K, nf)
+    okr = (rows >= edge) & (rows <= ny - 1 - edge)
+    pk = np.array([float(np.nanmax(p[okr])) for p in P])
+    W = np.array([np.where(okr & np.isfinite(p),
+                           1.0 / np.sqrt(np.maximum(np.nan_to_num(p), 0.0)
+                                         + (2e-3 * m) ** 2 + 1.0), 0.0) for p, m in zip(P, pk)])
+    Y = np.where(np.isfinite(P), P, 0.0)
+    fl, gam = np.asarray(st["fl"], float), np.asarray(st["gamma"], float)
+    fm, gm = float(st["fm"]), float(st["gm"])
+    rd_slit = np.asarray(st["rd"], float).copy()
+    rd = rd_slit.copy()
+    sig = np.asarray(st["sigma"], float).copy()
+    sig_slit = sig.copy()
+    dmu = np.asarray(st["dmu"], float).copy()
+    sig_hi = 0.45 * pitch
+
+    def columns(k, idx, d, s, r):
+        return slit_columns(rows, C[k, idx] + d, s, fl[idx], gam[idx], fm, gm, q, r)
+
+    # amplitudes and a constant per cut, every trace at once
+    full = np.zeros((K, ny, nf)); const = np.zeros(K)
+    for k in range(K):
+        A = columns(k, np.arange(nf), dmu, sig, rd)
+        Aw = np.column_stack([A, np.ones(ny)]) * W[k][:, None]
+        cf = np.linalg.lstsq(Aw, Y[k] * W[k], rcond=None)[0]
+        full[k] = A * cf[None, :nf]; const[k] = cf[-1]
+    total = full.sum(axis=2) + const[:, None]
+    pw = 1.0 / prior if prior and prior > 0 else 0.0
+    data_err = np.full(nf, np.nan)
+
+    for shift in (0, int(segment) // 2):
+        edges = [0] + list(range(shift if shift else segment, nf, int(segment))) + [nf]
+        edges = sorted(set(edges))
+        for a, b in zip(edges[:-1], edges[1:]):
+            idx = np.arange(a, b)
+            kk = idx.size
+            if kk == 0:
+                continue
+            lo = int(max(0, np.floor(C[:, idx].min() - pitch)))
+            hi = int(min(ny - 1, np.ceil(C[:, idx].max() + pitch)))
+            sl = slice(lo, hi + 1)
+            yk = [Y[k, sl] - (total[k, sl] - full[k, sl][:, idx].sum(axis=1)) for k in range(K)]
+            wk = [W[k, sl] for k in range(K)]
+
+            def resid(th, with_prior=True):
+                d, s, r = th[:kk], th[kk:2 * kk], th[2 * kk:]
+                out = []
+                for k in range(K):
+                    A = columns(k, idx, d, s, r)[sl] * wk[k][:, None]
+                    c, *_ = np.linalg.lstsq(A, yk[k] * wk[k], rcond=None)
+                    out.append(yk[k] * wk[k] - A @ c)
+                out = np.concatenate(out)
+                if with_prior and pw:
+                    out = np.r_[out, pw * (r - rd_slit[idx]), pw * (s - sig_slit[idx])]
+                return out
+
+            rr = rows[sl]
+
+            def jac(th):
+                # variable projection (Kaufman): the amplitudes eliminated per
+                # cut; a parameter of trace i changes only column i of every
+                # cut, so dr_k/dtheta = -P_perp (dA_ki/dtheta) c_ki
+                d, s, r = th[:kk], th[kk:2 * kk], th[2 * kk:]
+                blocks = []
+                for k in range(K):
+                    dy = rr[:, None] - (C[k, idx] + d)[None, :]
+                    Cc, dCdy, dCds, dCdr = core_terms(dy, s, r)
+                    g = gam[idx][None, :]
+                    vp = (dy + 0.5) / g; vm = (dy - 0.5) / g
+                    A = Cc + (fl[idx] * gam[idx])[None, :] * (np.arctan(vp) - np.arctan(vm))
+                    dAdy = dCdy + fl[idx][None, :] * (1.0 / (1.0 + vp ** 2) - 1.0 / (1.0 + vm ** 2))
+                    if fm:
+                        u = 1.0 + (dy / gm) ** 2
+                        A = A + fm * u ** (-q)
+                        dAdy = dAdy + fm * (-q) * u ** (-q - 1.0) * 2.0 * dy / gm ** 2
+                    w_ = wk[k][:, None]
+                    Q, R = np.linalg.qr(A * w_)
+                    c = np.linalg.lstsq(R, Q.T @ (yk[k] * wk[k]), rcond=None)[0]
+                    D = np.hstack([-dAdy * w_ * c[None, :], dCds * w_ * c[None, :],
+                                   (dCdr if dCdr is not None else np.zeros_like(dCds)) * w_ * c[None, :]])
+                    blocks.append(-(D - Q @ (Q.T @ D)))
+                J = np.vstack(blocks)
+                if pw:
+                    Jp = np.zeros((2 * kk, 3 * kk))
+                    Jp[np.arange(kk), 2 * kk + np.arange(kk)] = pw
+                    Jp[kk + np.arange(kk), kk + np.arange(kk)] = pw
+                    J = np.vstack([J, Jp])
+                return J
+
+            th0 = np.r_[dmu[idx], sig[idx], rd[idx]]
+            lb = np.r_[dmu[idx] - 1.0, np.full(kk, 0.3), np.zeros(kk)]
+            ub = np.r_[dmu[idx] + 1.0, np.full(kk, sig_hi), np.full(kk, 0.6 * pitch)]
+            try:
+                res = least_squares(resid, np.clip(th0, lb + 1e-9, ub - 1e-9), bounds=(lb, ub),
+                                    jac=jac, x_scale="jac", max_nfev=max_nfev)
+            except Exception:
+                continue
+            dmu[idx], sig[idx], rd[idx] = res.x[:kk], res.x[kk:2 * kk], res.x[2 * kk:]
+            # radius error from the flat alone (the pull left out)
+            try:
+                nd = res.fun.size - (2 * kk if pw else 0)
+                Jd = res.jac[:nd]
+                s2 = float(res.fun[:nd] @ res.fun[:nd]) / max(nd - 3 * kk - K * kk, 1)
+                cov = np.linalg.pinv(Jd.T @ Jd) * s2
+                data_err[idx] = np.sqrt(np.maximum(np.diag(cov)[2 * kk:], 0.0))
+            except Exception:
+                pass
+            for k in range(K):
+                A = columns(k, idx, dmu[idx], sig[idx], rd[idx])
+                Aw = A[sl] * wk[k][:, None]
+                c, *_ = np.linalg.lstsq(Aw, yk[k] * wk[k], rcond=None)
+                new = A * c[None, :]
+                total[k] = total[k] - full[k][:, idx].sum(axis=1) + new.sum(axis=1)
+                full[k][:, idx] = new
+    pulled = np.isfinite(data_err) & (data_err > prior) if pw else np.zeros(nf, bool)
+    err = (1.0 / np.sqrt(1.0 / data_err ** 2 + pw ** 2)) if pw else data_err
+    res_k = np.array([trace_residuals(np.where(okr, P[k], np.nan), total[k], C[k] + dmu, pitch)
+                      for k in range(K)])
+    with np.errstate(all="ignore"):
+        resid_t = np.sqrt(np.nanmean(res_k ** 2, axis=0))
+    return dict(rd=rd, rd_slit=rd_slit, rd_err=err, rd_data_err=data_err, pulled=pulled,
+                sigma=sig, dmu=dmu, columns=xs, resid=resid_t)
+
+
 def fit_flat(data, coeffs, *, segment=16, ncuts=9, half=10, order=3, wings="flat",
              fixed_wings=None, reach=0.0, wing_floor=2e-3, reach_cap=80.0,
              bg_order=0, columns=None, mask=None, source="", verbose=True,
              slit_order=2, halo=True, halo_q=0.53, rounds=3, core="gaussian",
-             auto_gain=0.2) -> GLModel:
+             auto_gain=0.2, trace_disc=True, disc_cuts=5, disc_prior=0.5,
+             flag_resid=0.025) -> GLModel:
     """Calibrate the G+L profile of every trace on a continuum flat.
 
     ``data`` (ny, nx) with the dispersion along columns; ``coeffs`` the trace
@@ -873,7 +1058,14 @@ def fit_flat(data, coeffs, *, segment=16, ncuts=9, half=10, order=3, wings="flat
     core peak. ``core``: ``gaussian``, ``disc`` (flat-topped, fitted with the
     whole-slit model; the other wing modes use a Gaussian core) or ``auto``
     (both fitted at the middle cut; disc when it lowers the residual rms by
-    more than ``auto_gain``, 20 %)."""
+    more than ``auto_gain``, 20 %). ``trace_disc`` (disc core): the disc
+    radius of every trace, with its centre and core width, refitted at every
+    cut over ``disc_cuts`` adjacent cuts inside the whole-slit model, with a
+    pull of ``disc_prior`` rows toward the radius along the slit
+    (:func:`refine_trace_discs`); false = the radius along the slit for every
+    trace. ``flag_resid``: traces whose residual around the trace (median over
+    the cuts) exceeds this fraction of the peak are flagged in the QA
+    (``cuts['flagged']``)."""
     core = str(core or "gaussian").strip().lower()
     if core not in CORES + ("auto",):
         raise ValueError(f"core {core!r}: use auto | {' | '.join(CORES)}")
@@ -896,6 +1088,7 @@ def fit_flat(data, coeffs, *, segment=16, ncuts=9, half=10, order=3, wings="flat
     if columns is None:
         columns = np.linspace(margin, nx - 1 - margin, int(max(3, ncuts))).round().astype(int)
     columns = np.asarray(columns, int)
+    usable = None
     if mask is not None:                 # move cuts off masked columns (chip gaps)
         colbad = np.asarray(mask, bool).mean(axis=0) > 0.5
         usable = np.array([colbad[max(0, c - half):c + half + 1].mean() < 0.25
@@ -917,6 +1110,9 @@ def fit_flat(data, coeffs, *, segment=16, ncuts=9, half=10, order=3, wings="flat
     gconst = np.full_like(gfl, np.nan); grms = np.full_like(gfl, np.nan)
     SFL = np.full((nc, nf), np.nan); SGAM = np.full((nc, nf), np.nan)
     SRD = np.full((nc, nf), np.nan)
+    RDSL = np.full((nc, nf), np.nan); RDERR = np.full((nc, nf), np.nan)
+    PULL = np.zeros((nc, nf), bool); TRES = np.full((nc, nf), np.nan)
+    disc_cols = []
     HALO = np.full((nc, 4), np.nan)
     mid_prof = mid_model = None
     x0, x1 = 0.0, float(nx - 1)
@@ -968,6 +1164,18 @@ def fit_flat(data, coeffs, *, segment=16, ncuts=9, half=10, order=3, wings="flat
             SFL[ic, order_sp] = st["fl"]; SGAM[ic, order_sp] = st["gamma"]
             if st.get("rd") is not None:
                 SRD[ic, order_sp] = st["rd"]
+            refined = None
+            if core == "disc" and trace_disc and st.get("rd") is not None:
+                refined = refine_trace_discs(data, coeffs[order_sp], x, st, pitch=pitch,
+                                             half=half, ncut=disc_cuts, segment=segment,
+                                             prior=disc_prior, q=halo_q, usable=usable)
+                S[ic, order_sp] = refined["sigma"]; M[ic, order_sp] = refined["dmu"]
+                SRD[ic, order_sp] = refined["rd"]; RDSL[ic, order_sp] = refined["rd_slit"]
+                RDERR[ic, order_sp] = refined["rd_err"]; PULL[ic, order_sp] = refined["pulled"]
+                TRES[ic, order_sp] = refined["resid"]
+                disc_cols.append(refined["columns"])
+            else:
+                TRES[ic, order_sp] = trace_residuals(prof, st["model"], cen + st["dmu"], pitch)
             HALO[ic] = (st["fm"], st["gm"], st["const"], st["rms"])
             for ig, (a, b) in enumerate(groups):
                 gfl[ic, ig] = np.median(st["fl"][a:b]); ggam[ic, ig] = np.median(st["gamma"][a:b])
@@ -980,6 +1188,17 @@ def fit_flat(data, coeffs, *, segment=16, ncuts=9, half=10, order=3, wings="flat
                       f"f_l {np.median(st['fl']):.3f}, gamma {np.median(st['gamma']):.1f}, halo "
                       f"f_m {st['fm']:.4f} gamma_m {st['gm']:.0f}, residual rms "
                       f"{100 * st['rms']:.2f}% of peak")
+                if refined is not None:
+                    dr = refined["rd"] - refined["rd_slit"]
+                    with np.errstate(all="ignore"):
+                        nsig = int(np.sum(np.abs(dr) > 3 * refined["rd_err"]))
+                    print(f"[glcomb] cut x={x}: disc radius per trace over {refined['columns'].size} "
+                          f"cuts -- {nsig} trace(s) differ from the radius along the slit by more "
+                          f"than 3 sigma (largest {np.max(np.abs(dr)):.2f} rows), "
+                          f"{int(refined['pulled'].sum())} held near it (not constrained by the "
+                          f"flat); residual around the traces median "
+                          f"{100 * np.nanmedian(refined['resid']):.2f}%, max "
+                          f"{100 * np.nanmax(refined['resid']):.2f}% of peak")
             continue
         for ig, (a, b) in enumerate(groups):
             if wings == "group":
@@ -1072,6 +1291,8 @@ def fit_flat(data, coeffs, *, segment=16, ncuts=9, half=10, order=3, wings="flat
                               group_edges=np.array(groups, int), order=order_sp,
                               **({} if wings != "flat" else dict(
                                   slit_fl=SFL, slit_gamma=SGAM, halo=HALO, slit_rd=SRD,
+                                  **({} if not disc_cols else dict(
+                                      rd_slit=RDSL, rd_err=RDERR, rd_pulled=PULL)),
                                   **({} if core_choice is None else dict(
                                       core_auto=np.array(core_choice[:2], float))),
                                   mid_prof=mid_prof, mid_model=mid_model))))
@@ -1088,6 +1309,23 @@ def fit_flat(data, coeffs, *, segment=16, ncuts=9, half=10, order=3, wings="flat
         if verbose:
             print(f"[glcomb] wing constraints along the slit (pedestal not constant): the 2 slit "
                   f"ends, {ngap} gap(s) between slit blocks, {ndead} dead fibre(s)")
+    with np.errstate(all="ignore"):
+        tres = np.nanmedian(TRES, axis=0)
+    if np.isfinite(tres).any():
+        flagged = np.where(np.isfinite(tres) & (tres > float(flag_resid)))[0]
+        model.cuts["trace_resid"] = TRES
+        model.cuts["flagged"] = flagged.astype(int)
+        model.cuts["flag_resid"] = np.array(float(flag_resid))
+        model.cuts["disc_trace"] = np.array(int(bool(disc_cols)))
+        if verbose:
+            worst = np.argsort(np.nan_to_num(tres, nan=-1))[::-1][:3]
+            wtxt = ", ".join(f"{i + 1} ({100 * tres[i]:.1f}%)" for i in worst)
+            print(f"[glcomb] residual of the flat around every trace: median "
+                  f"{100 * np.nanmedian(tres):.2f}% of peak; {flagged.size} trace(s) above "
+                  f"{100 * flag_resid:.1f}%" + (f": {', '.join(str(i + 1) for i in flagged[:20])}"
+                                               f"{' ...' if flagged.size > 20 else ''}"
+                                               if flagged.size else "")
+                  + f"; largest {wtxt} (traces numbered from 1, as in extract.aperture_file)")
     sig, _, fl, gam = model.params([mid])
     model.reach = float(reach) if reach and reach > 0 else auto_reach(
         sig, fl, gam, floor=wing_floor, cap=reach_cap, rd=model.disc([mid]))
@@ -1472,6 +1710,18 @@ def extract_joint_gl(image, coeffs, model: GLModel, *, gain=1.0, read_noise=3.5,
         rss.header["JNTREACH"] = (round(R, 2), "joint: profile normalised within +- rows")
         rss.header["JNTSHIFT"] = (round(dshift, 3), "joint: rigid trace shift applied (rows)")
         rss.header["JNTBG"] = (mode, "joint: background")
+        if model.cuts.get("disc_trace") is not None and rd is not None:
+            rss.header["JNTDISC"] = ("trace" if int(model.cuts["disc_trace"]) else "slit",
+                                     "joint: disc radius per trace or along the slit")
+        if model.cuts.get("flagged") is not None:
+            fg = np.asarray(model.cuts["flagged"], int)
+            rss.header["JNTFLAG"] = (int(fg.size), "joint: traces with a flat residual above limit")
+            rss.header["JNTFRES"] = (float(model.cuts.get("flag_resid", 0.0)),
+                                     "joint: flat residual limit (fraction of peak)")
+            if fg.size:
+                txt = ",".join(str(i + 1) for i in fg)
+                rss.header["JNTFLAGS"] = (txt[:60] + ("..." if len(txt) > 60 else ""),
+                                          "joint: flagged traces (from 1)")
     except Exception:
         pass
     rss = rss.log(f"extract joint G+L (Paper II): {model.summary()}; background {mode}, "

@@ -800,6 +800,27 @@ table):
   both cores at the middle cut and takes the disc when it lowers the
   residual rms by more than 20 %. On real SMI-300 flats the disc core leaves
   0.6–1.2 % residuals where a Gaussian core leaves ±5 %.
+* *Disc radius per trace* (`joint_trace_disc`, `joint_disc_cuts`,
+  `joint_disc_prior`). After the whole-slit fit of a cut, the disc radius of
+  every trace is fitted together with its centre offset and core width over
+  `joint_disc_cuts` adjacent cuts of the same width (amplitudes free per cut;
+  wings, halo and constant of the whole-slit fit held), in groups of
+  `joint_segment` traces, in two passes with the group edges shifted by half
+  a group. In a single cut the radius and the core width trade off; several
+  cuts share them. A fibre whose face images smaller or larger than its
+  neighbours, at a slit end for instance, then has its own radius instead of
+  a residual its centre and width cannot absorb. A Gaussian pull of
+  `joint_disc_prior` rows toward the whole-slit radius and width holds a trace
+  the flat does not constrain near those values (counted in the log as "held
+  near it"). The per-trace values are smoothed along the dispersion with the
+  other per-trace parameters. About 4 s per cut for 244 traces.
+* *Flat-residual flag* (`joint_flag_resid`). The residual rms of the flat
+  model around every trace (rows within half a pitch, fraction of the cut's
+  peak, median over the cuts) is compared with `joint_flag_resid`; traces
+  above it are listed in the log and in the headers JNTFLAG, JNTFLAGS of the
+  extracted frames. A symmetric profile does not follow a fibre image that is
+  extended toward a single side: exclude such a fibre or give it a small
+  aperture in `aperture_file`.
 * `profile: flat+wings` (optimal, legacy joint) takes each fiber's wing from
   the same whole-slit fit of the flat. The instrument description's wing
   (`wing_fl`, `wing_gamma`; SMI Paper II measured f_l 0.03, γ 13 rows for
@@ -963,6 +984,8 @@ continuum with no sky lines in it.
 | `joint_wings` | `auto` \| `flat` \| `fixed` \| `none` | `auto` | Source of the Lorentzian wing. `flat`: from the flat itself, with a forward model of the whole slit at every cut (see below). `fixed`: the wing of the instrument description (`wing_fl`, `wing_gamma`). `none`: Gaussian only. `auto`: `flat`. Pinhole data are never used. |
 | `joint_slit_order`, `joint_halo`, `joint_halo_q` | int, bool, float | `2`, `true`, `0.53` | Wings `flat`: Legendre order of f_l, log γ (and r_d) along the slit; include the Paper II scattered-light halo (Moffat, power-law index `joint_halo_q`) in the whole-slit model, so it is not absorbed into the wing. |
 | `joint_core` | `auto` \| `gaussian` \| `disc` | `auto` | Core of every trace (wings `flat`): `gaussian` as in Paper II; `disc` = flat-topped, the fibre-face disc (radius r_d) convolved with a Gaussian; `auto` = the one that fits the flat better at the middle cut (disc when it lowers the residual rms by more than 20 %). |
+| `joint_trace_disc`, `joint_disc_cuts`, `joint_disc_prior` | bool, int, float | `true`, `5`, `0.5` | Disc core: fit the disc radius of every trace, with its centre and core width, over `joint_disc_cuts` adjacent flat cuts inside the whole-slit model; Gaussian pull (rows) toward the whole-slit radius and width for traces the flat does not constrain (0 = no pull). `false` = the radius along the slit for every trace. |
+| `joint_flag_resid` | float | `0.025` | Flag traces whose flat residual around the trace (median over the cuts) exceeds this fraction of the peak (log, model, headers JNTFLAG/JNTFLAGS). |
 | `profile` | `gaussian` \| `flat` \| `flat+wings` | `gaussian` | Cross-dispersion profile of `optimal` and the legacy joint: a Gaussian of `fwhm`; each fiber's Gaussian core per column from the trace flat; or that core plus each fiber's Lorentzian wing fitted on the same flat (whole-slit model; the instrument's `wing_fl`, `wing_gamma` only with `joint_wings: fixed` or when no flat can be fitted). Never measured on a pinhole. |
 | `wing_fl` | float | `0` | Fixed Lorentzian wing peak / core peak (SMI Paper II f_l = η/(1−η)) for `joint_wings: fixed` (and the `flat+wings` fallback); 0 = the instrument description (SMI: 0.03). |
 | `wing_gamma` | float | `0` | Lorentzian wing half width (rows), same use; 0 = the instrument description (SMI-300: 13). Paper II gives 11 rows for SMI-200: set `wing_gamma: 11` in the SMI-200 configuration. |

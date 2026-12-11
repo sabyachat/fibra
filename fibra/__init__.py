@@ -18,7 +18,7 @@ Tier-1 foundation. The package is organised around three ideas:
    back to the config.
 """
 
-__version__ = "0.2.9"
+__version__ = "0.2.10"
 
 from .containers import Image2D, RSS, Cube, Spectrum, FiberMap  # noqa: F401
 from .config import ReductionConfig  # noqa: F401

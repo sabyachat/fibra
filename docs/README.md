@@ -2,16 +2,16 @@
 
 | Manual | File | Describes | Built from |
 |---|---|---|---|
-| Beginner's Guide | [`manuals/FIBRA_Beginners_Guide.pdf`](manuals/FIBRA_Beginners_Guide.pdf) | fibra 0.2.9 GUI and concepts | [`build_guide.py`](build_guide.py), figures by [`make_figures.py`](make_figures.py) into [`figures/`](figures) |
-| User Manual | [`manuals/fibra_user_manual.pdf`](manuals/fibra_user_manual.pdf) | fibra 0.2.9: every stage, equation and parameter, measured on the practice set | [`user_manual/`](user_manual) |
-| Practice Manual | [`manuals/fibra_practice_manual.pdf`](manuals/fibra_practice_manual.pdf), interactive [`manuals/fibra_practice_manual.html`](manuals/fibra_practice_manual.html) | fibra 0.2.9, practice set MaNGA 12510-9102 | [`practice_manual/`](practice_manual) |
-| Reduction Studio (interactive) | [`manuals/fibra_reduction_studio.html`](manuals/fibra_reduction_studio.html) | fibra 0.2.9, practice set | [`reduction_studio/`](reduction_studio) |
+| Beginner's Guide | [`manuals/FIBRA_Beginners_Guide.pdf`](manuals/FIBRA_Beginners_Guide.pdf) | fibra 0.2.10 GUI and concepts | [`build_guide.py`](build_guide.py), figures by [`make_figures.py`](make_figures.py) into [`figures/`](figures) |
+| User Manual | [`manuals/fibra_user_manual.pdf`](manuals/fibra_user_manual.pdf) | fibra 0.2.10: every stage, equation and parameter, measured on the practice set | [`user_manual/`](user_manual) |
+| Practice Manual | [`manuals/fibra_practice_manual.pdf`](manuals/fibra_practice_manual.pdf), interactive [`manuals/fibra_practice_manual.html`](manuals/fibra_practice_manual.html) | fibra 0.2.10, practice set MaNGA 12510-9102 | [`practice_manual/`](practice_manual) |
+| Reduction Studio (interactive) | [`manuals/fibra_reduction_studio.html`](manuals/fibra_reduction_studio.html) | fibra 0.2.10, practice set | [`reduction_studio/`](reduction_studio) |
 
 The HTML manuals are self-contained pages: download them and open them in a
 browser. The Practice Manual and the Reduction Studio work on the practice
 data set (SMI-300 on SALT RSS, MaNGA 12510-9102, 2026-04-25), which is
 distributed separately because of its size (about 50 MB). The answers of the
-Practice Manual are fibra 0.2.9 runs of the practice set with its
+Practice Manual are fibra 0.2.10 runs of the practice set with its
 `practice.yaml` (which sets `traceflex.apply: auto`, so every run takes the
 same decision).
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fibra-ifu"
-version = "0.2.9"
+version = "0.2.10"
 description = "FIBRA: FIber Bundle Reduction of Astronomical spectra -- an instrument-agnostic reduction package for fiber-fed integral field units."
 readme = "README.md"
 requires-python = ">=3.10"

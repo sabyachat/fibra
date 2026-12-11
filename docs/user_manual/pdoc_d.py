@@ -1,5 +1,5 @@
 """Detailed parameter entries, part D: the parameters added in fibra 0.2.5 to
-0.2.9 (chip gaps, trace flexure, the joint profile model, sky-combination and
+0.2.10 (chip gaps, trace flexure, the joint profile model, sky-combination and
 zoning options, telluric airmass scaling, frame combination). Same keys as
 pdoc_a."""
 
@@ -54,6 +54,23 @@ P["extract.joint_core"] = dict(
     opts=r"\code{gaussian}: $e^{-y^2/2\sigma^2}$, as in SMI Paper II. \code{disc}: the chord profile of a uniformly lit disc of radius $r_d$ (the fiber face) convolved with a Gaussian of width $\sigma$, Eq.~\ref{eq:disccore}. \code{auto}: both fitted at the middle cut of the flat; \code{disc} when it lowers the residual rms by more than 20\,\%.",
     typical=r"\code{auto}. A Gaussian core fitted to a flat-topped profile leaves the shoulders to the wing and drives $f_l$ toward zero.",
     meas=r"Practice flat, middle cut: residual rms <<expected/profile/rms_gauss_pct|f2>>\,\% of the peak with a Gaussian core and <<expected/profile/rms_disc_pct|f2>>\,\% with the disc core ($r_d=$ <<expected/profile/rd|f2>> rows); \code{auto} chooses the disc.")
+P["extract.joint_trace_disc"] = dict(
+    acts=r"Disc core: after the whole-slit fit of a cut, the disc radius of every trace is fitted with its centre offset and core width over \p{joint\_disc\_cuts} adjacent cuts, inside the whole-slit model of the cut (Section~\ref{sec:jointgl}). Off: the radius along the slit for every trace.",
+    typical=r"On. A fiber whose face images smaller or larger than its neighbours, at a slit end for instance, otherwise keeps a residual that its centre and width cannot absorb.",
+    signs=r"The log line \code{disc radius per trace} gives, per cut, the traces whose radius differs from the slit function by more than three errors and the largest difference.")
+P["extract.joint_disc_cuts"] = dict(
+    acts=r"Adjacent flat cuts, each $2\,$\p{joint\_cut\_half}$+1$ columns wide, that share a trace's radius, centre offset and core width (amplitudes free per cut).",
+    up=r"Separates the radius from the core width better; the cuts span more columns, over which the profile is assumed constant.",
+    down=r"In a single cut the radius and the core width trade off.",
+    typical=r"5.")
+P["extract.joint_disc_prior"] = dict(
+    acts=r"Width in rows of a Gaussian pull of each trace's radius toward the whole-slit radius, and of its core width toward the whole-slit width. A trace the flat does not constrain stays near those values; a trace whose radius the flat measures to better than this width is hardly affected. 0: no pull.",
+    typical=r"0.5.",
+    signs=r"Traces held by the pull are counted in the log (\code{held near it}) and marked in the model (\code{rd\_pulled}).")
+P["extract.joint_flag_resid"] = dict(
+    acts=r"Limit on the residual rms of the flat model around a trace (rows within half a pitch, fraction of the cut's peak, median over the cuts); traces above it are listed in the log, the model and the headers \code{JNTFLAG}, \code{JNTFLAGS} of the extracted frames.",
+    typical=r"0.025.",
+    signs=r"A flagged fiber has an image the symmetric profile does not follow (extended toward a single side, for instance); exclude it or give it a small aperture in \p{aperture\_file}.")
 P["extract.joint_ncuts"] = dict(
     acts=r"Cross-cuts of the flat at which the profile model is calibrated; the per-trace parameters are then smoothed along the dispersion with a Legendre series of order \p{joint\_order}.",
     up=r"Follows changes of the focus along the dispersion; each cut costs a whole-slit fit.",

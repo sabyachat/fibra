@@ -1,6 +1,38 @@
 # Changes
 
-## 0.2.9 (unreleased)
+## 0.2.10 (unreleased)
+
+- **Disc radius per trace.** With the flat-topped (disc) core, the whole-slit
+  fit of every flat cut takes the disc radius from a smooth function along
+  the slit; a fibre whose face images smaller or larger than its neighbours
+  (a fibre at a slit end, for instance) kept a residual that its centre and
+  core width could not absorb. The radius of every trace is now fitted
+  together with its centre offset and core width over `joint_disc_cuts`
+  adjacent cuts (5; the amplitudes free per cut), inside the whole-slit model
+  of the cut (wings, halo and constant held), in groups of `joint_segment`
+  traces with an analytic (variable-projection) Jacobian, in two passes with
+  the group edges shifted by half a group, and smoothed along the dispersion
+  like the other per-trace parameters. A Gaussian pull of `joint_disc_prior`
+  rows (0.5) toward the whole-slit radius and core width holds a trace the
+  flat does not constrain near those values; such traces are counted in the
+  log and kept in the model (`rd_pulled`). `joint_trace_disc: false` keeps
+  the radius along the slit. About 4 s per cut for 244 traces.
+- **Flat-residual flag.** After the calibration, the residual rms of the flat
+  model around every trace (rows within half a pitch, fraction of the cut's
+  peak, median over the cuts) is compared with `joint_flag_resid` (0.025);
+  traces above it are listed in the log, in the model (`flagged`,
+  `trace_resid`) and in the headers of the extracted frames (JNTFLAG,
+  JNTFLAGS, JNTFRES; JNTDISC tells whether the radius is per trace). A
+  symmetric profile does not follow a fibre image that is extended toward a
+  single side; the flag points to such fibres, for exclusion or a small
+  aperture in `extract.aperture_file`.
+- On the SMI-300 science flat, at column 3170, the last trace of the slit
+  gets a radius of 5.17 +- 0.04 rows against 5.81 from the slit function,
+  and its residual falls from 2.0 % to 0.6 % of the peak; the median
+  residual around the traces falls from 0.70 % to 0.61 %.
+- Stage revision of extract: 6.
+
+## 0.2.9 (2026-12-09)
 
 - **Trace rotation.** The trace-flexure stage now measures, besides the
   offset, the rotation of the science traces against the flat: a straight

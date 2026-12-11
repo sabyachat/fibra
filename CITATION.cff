@@ -3,7 +3,7 @@ message: "If you use fibra in published work, please cite it as below."
 title: "FIBRA: FIber Bundle Reduction of Astronomical spectra"
 abstract: "An instrument-agnostic reduction package for fiber-fed integral field units."
 type: software
-version: 0.2.9
+version: 0.2.10
 date-released: 2026-12-07
 license: MIT
 repository-code: "https://github.com/sabyachat/fibra"
