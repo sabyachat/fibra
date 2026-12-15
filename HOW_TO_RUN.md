@@ -1722,7 +1722,9 @@ order; build them with *Build cube(s) from RSS…* on rectangular spaxels):
   `6729.4:6735.4` for redshifted Hα, minus the continuum beside it).
 * **Method** — *cross-correlate*: each map is matched to the template by least
   squares, `M_k(x) = a·T(x + d) + b`, after a coarse search within the search
-  range; suited to galaxies and other extended light. *centroid*: the
+  range; the map and the template are each divided by their robust amplitude
+  for the fit, so maps in physical flux units and a reference in other units
+  work alike; suited to galaxies and other extended light. *centroid*: the
   light-weighted centroid within the radius of the brightest peak; suited to
   stars and other compact sources.
 * **Reference map** (optional) — an image of the known object in the same light

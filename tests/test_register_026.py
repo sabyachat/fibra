@@ -157,3 +157,31 @@ def test_cli(dithers, tmp_path):
         sys.argv = argv
     rows = read_offsets_rows(out)
     assert abs(rows[1].y_offset - 0.63) < 0.03 and abs(rows[2].x_offset + 0.53) < 0.03
+
+
+@pytest.mark.parametrize("unit", [1.0, 1e-17, 1e12])
+def test_fit_shift_in_physical_flux_units(unit):
+    """0.2.12: maps in physical flux units (about 1e-17) stopped the optimiser
+    at the coarse search grid (quantised offsets, zero errors, a meaningless
+    amplitude); the maps are now normalised for the fit, and the amplitude is
+    returned in the maps' own units."""
+    sc = 0.25
+    ax = np.arange(-6, 6 + 1e-9, sc)
+    X, Y = np.meshgrid(ax, ax)
+    def img(dx, dy, a):
+        c, kn = _scene(X + dx, Y + dy)
+        return a * (c + kn)
+    rng = np.random.default_rng(4)
+    t = img(0.0, 0.0, unit) + rng.normal(0, 0.2 * unit, X.shape)
+    m = img(0.37, -0.21, 0.8 * unit) + rng.normal(0, 0.2 * unit, X.shape)
+    T = reg.SkyMap(t, ax[0], ax[0], sc, np.ones(t.shape, bool))
+    M = reg.SkyMap(m, ax[0], ax[0], sc, np.ones(m.shape, bool))
+    dx, dy, a, b, ex, ey, corr = reg.fit_shift(M, T, max_shift=3.0)
+    assert abs(dx - 0.37) < 0.02 and abs(dy + 0.21) < 0.02, (dx, dy)
+    assert 0 < ex < 0.02 and 0 < ey < 0.02
+    assert abs(a - 0.8) < 0.02 and abs(b) < 0.05 * unit
+    assert corr > 0.99
+    # a template in other units (a narrow-band image, say) gives the same shift
+    T2 = reg.SkyMap(t * 3e5, ax[0], ax[0], sc, np.ones(t.shape, bool))
+    dx2, dy2, a2, *_ = reg.fit_shift(M, T2, max_shift=3.0)
+    assert abs(dx2 - dx) < 1e-6 and abs(dy2 - dy) < 1e-6 and abs(a2 * 3e5 - a) < 1e-6 * abs(a)

@@ -345,15 +345,40 @@ def centroid(m: SkyMap, radius=2.0, iters=5, start=None):
     return cx, cy, flux, snr
 
 
+def _map_scale(v):
+    """Robust amplitude of a map's values (90th percentile of the absolute
+    deviation from the median); 1 when undefined."""
+    v = np.asarray(v, float)
+    v = v[np.isfinite(v)]
+    if v.size == 0:
+        return 1.0
+    sc = float(np.percentile(np.abs(v - np.median(v)), 90))
+    if not np.isfinite(sc) or sc <= 0:
+        sc = float(np.max(np.abs(v))) if np.any(v) else 1.0
+    return sc if np.isfinite(sc) and sc > 0 else 1.0
+
+
 def fit_shift(m: SkyMap, template, max_shift=3.0, step=None):
     """Least-squares shift of map ``m`` onto ``template`` (a SkyMap):
-    m(x) = a * T(x + d) + b. Returns (dx, dy, a, b, err_dx, err_dy, corr)."""
+    m(x) = a * T(x + d) + b. Returns (dx, dy, a, b, err_dx, err_dy, corr).
+
+    The map and the template are each divided by their robust amplitude
+    before the fit and ``a``, ``b`` are scaled back afterwards: maps in
+    physical flux units (about 1e-17 erg/s/cm2/A) otherwise give residuals so
+    small that the optimiser stops at the coarse search grid, with zero errors
+    and a meaningless amplitude."""
     from scipy.optimize import least_squares
-    f = template.sampler()
+    f_raw = template.sampler()
+    st = _map_scale(template.data[template.valid & np.isfinite(template.data)])
     xs, ys = m.xy()
     X, Y = np.meshgrid(xs, ys)
     ok = m.valid & np.isfinite(m.data)
     x, y, z = X[ok], Y[ok], m.data[ok]
+    sz = _map_scale(z)
+    z = z / sz
+
+    def f(xx, yy):
+        return f_raw(xx, yy) / st
     step = float(step or m.scale / 2.0)
     best = None
     grid = np.arange(-max_shift, max_shift + 1e-9, step)
@@ -399,7 +424,9 @@ def fit_shift(m: SkyMap, template, max_shift=3.0, step=None):
         raise ValueError(f"{os.path.basename(m.path) or 'map'}: the fitted shift "
                          f"({p[0]:+.2f}, {p[1]:+.2f}) arcsec runs past the search range "
                          f"({max_shift} arcsec); widen it or check the map")
-    return float(p[0]), float(p[1]), float(p[2]), float(p[3]), ex, ey, corr
+    # amplitude and background back in the units of the map and the template
+    return (float(p[0]), float(p[1]), float(p[2]) * sz / st, float(p[3]) * sz,
+            ex, ey, corr)
 
 
 def measure_offsets(cube_paths: Sequence[str], *, kind="white", band="", line="", cont="",

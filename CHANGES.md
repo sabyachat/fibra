@@ -1,6 +1,17 @@
 # Changes
 
-## 0.2.11 (unreleased)
+## 0.2.12 (unreleased)
+
+- **Offsets from cubes in physical flux units.** The cross-correlation of
+  `fibra offsets` (Frame Combination, *Measure from cubes*) fitted
+  `M(x) = a T(x + d) + b` on the raw map values. On flux-calibrated cubes
+  (about 1e-17 erg/s/cm2/A) the residuals were so small that the optimiser
+  stopped at the coarse search grid: offsets quantised to half a spaxel, zero
+  errors and flux scales of about 1e32. The map and the template (a cube or a
+  reference image in other units) are now each divided by their robust
+  amplitude for the fit, and `a`, `b` are returned in the maps' own units.
+
+## 0.2.11 (2026-12-14)
 
 - **Sky-line gray factors on the science.** `illum.gray_from_sky` measured
   its factors on the frame the flat-field stage corrects, which in the
