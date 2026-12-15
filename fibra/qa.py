@@ -89,7 +89,9 @@ def stage_metrics(stage: str, product) -> Dict[str, float]:
                       ("TRREGXT", "trace_xtalk_change"), ("TRREGAPP", "trace_registered"),
                       ("TRREGROT", "trace_rotation"), ("TRREGRER", "trace_rotation_err"),
                       ("TRREGRAP", "trace_rotation_corrected"),
-                      ("TRWIDMED", "width_ratio_median"), ("TRWIDNFL", "width_flagged")):
+                      ("TRWIDMED", "width_ratio_median"), ("TRWIDNFL", "width_flagged"),
+                      ("SKYGSKY", "sky_gray_sky_fibers"), ("SKYGOBJ", "sky_gray_object_fibers"),
+                      ("SKYGSCT", "sky_gray_scatter"), ("JNTFLAG", "joint_flagged_traces")):
         if card in hdr:
             try:
                 m[key] = float(hdr[card])

@@ -1302,14 +1302,10 @@ def _illum_correct(ctx, rss):
                                           and os.path.exists(ip.flat_path)) else None
     sky_rss = RSS.read(ip.sky_path) if (ip.source == "flat_sky" and ip.sky_path
                                         and os.path.exists(ip.sky_path)) else None
-    gray = None
-    if getattr(ip, "gray_from_sky", False):
-        try:
-            is_sky = (rss.fibermap.is_sky if rss.fibermap is not None else None)
-            gray = cil.gray_from_skylines(rss, is_sky=is_sky,
-                                          nlines=int(ip.sky_nlines))
-        except Exception as e:
-            print(f"[illum] gray_from_sky skipped: {e}")
+    # illum.gray_from_sky is not applied here: the frame corrected here is the
+    # extracted flat (or, in legacy mode, the science before wavelength
+    # calibration); the sky-line factors are measured and applied to each
+    # science frame in the skysub stage (_sky_gray)
     return cil.apply_illumination(rss, source=ip.source, column=ip.csv_column,
                                   flat_rss=flat_rss, sky_rss=sky_rss,
                                   model=ip.model,
@@ -1317,8 +1313,7 @@ def _illum_correct(ctx, rss):
                                   surface_order_wave=ip.surface_order_wave,
                                   surface_sigma=ip.surface_sigma,
                                   min_throughput=ip.min_throughput,
-                                  shrinkage=ip.shrinkage,
-                                  gray_factors=gray)
+                                  shrinkage=ip.shrinkage)
 
 
 def _save_master_flat(ctx, master):
@@ -1419,6 +1414,91 @@ def _skysub_flat(ctx):
         return None
 
 
+def _sky_gray(ctx):
+    """illum.gray_from_sky: per-fiber gray factors from the frame's own sky
+    lines, measured on the wavelength-calibrated (and flexure-corrected)
+    science and divided out (flux / g, variance / g^2) before the sky is
+    subtracted, on top of the flat field and the fiber-map illumination
+    correction. The sky-fiber throughput can differ from the flat's by tens of
+    per cent and changes along the track; the sky continuum and the line model
+    are measured on the sky fibers, so that difference would appear as a sky
+    residual in every fiber. Factors and summary are recorded in the header
+    (SKYGRAY, SKYGNL, SKYGSKY, SKYGOBJ, SKYGLO, SKYGHI, SKYGSCT) and in
+    <frame>_skygray.csv."""
+    from .core import illum as cil
+    ip = ctx.cfg.illum
+    if not getattr(ip, "gray_from_sky", False) or ctx.rss is None:
+        return
+    rss = ctx.rss
+    sky = None
+    if ctx.fm is not None:
+        try:
+            sm = np.asarray(ctx.fm.sky_mask(), bool)
+            if sm.size == rss.n_fiber and sm.any():
+                sky = sm
+        except Exception:
+            sky = None
+    if sky is None and rss.fibermap is not None and getattr(rss.fibermap, "is_sky", None) is not None:
+        sm = np.asarray(rss.fibermap.is_sky, bool)
+        sky = sm if sm.size == rss.n_fiber and sm.any() else None
+    try:
+        g, cols = cil.gray_from_skylines(rss, is_sky=sky, nlines=int(ip.sky_nlines),
+                                         return_lines=True)
+    except Exception as e:
+        print(f"[skysub] gray_from_sky skipped: {e}")
+        return
+    if not cols:
+        print("[skysub] gray_from_sky: no sky line found; factors not applied")
+        return
+    w = rss.wavelength
+    wl = []
+    try:
+        w1 = np.asarray(w, float) if w is not None else None
+        if w1 is not None:
+            w1 = w1 if w1.ndim == 1 else np.nanmedian(w1, axis=0)
+            wl = [float(w1[c]) for c in cols]
+    except Exception:
+        wl = []
+    ctx.rss = cil.apply_sky_gray(rss, g)
+    h = ctx.rss.header
+    obj = ~sky if sky is not None else np.ones(g.size, bool)
+    sky_med = float(np.median(g[sky])) if sky is not None else float("nan")
+    obj_med = float(np.median(g[obj])) if obj.any() else float("nan")
+    with np.errstate(all="ignore"):
+        sct = float(1.4826 * np.median(np.abs(g[obj] - obj_med))) if obj.any() else float("nan")
+    h["SKYGRAY"] = (True, "skysub: divided by sky-line gray factors")
+    h["SKYGNL"] = (len(cols), "skysub: sky lines used for the gray factors")
+    if sky is not None:
+        h["SKYGSKY"] = (round(sky_med, 4), "skysub: median gray factor, sky fibers")
+    h["SKYGOBJ"] = (round(obj_med, 4), "skysub: median gray factor, object fibers")
+    h["SKYGLO"] = (round(float(np.min(g)), 4), "skysub: smallest gray factor")
+    h["SKYGHI"] = (round(float(np.max(g)), 4), "skysub: largest gray factor")
+    h["SKYGSCT"] = (round(sct, 4), "skysub: robust scatter, object fibers")
+    if wl:
+        h["SKYGWL"] = (",".join(f"{v:.1f}" for v in wl)[:60], "skysub: gray sky lines (A)")
+    try:
+        path = os.path.join(ctx.out, f"{ctx.name}_skygray.csv")
+        with open(path, "w") as fh:
+            fh.write("fiber,factor,is_sky\n")
+            for i, v in enumerate(g):
+                fh.write(f"{i + 1},{v:.5f},{int(bool(sky[i])) if sky is not None else 0}\n")
+    except Exception as e:
+        print(f"[skysub] gray factors not written: {e}")
+    blocks = ""
+    if sky is not None:
+        idx = np.where(sky)[0]
+        runs = np.split(idx, np.where(np.diff(idx) > 1)[0] + 1)
+        big = [r for r in runs if r.size >= 3]
+        if len(big) >= 2:
+            blocks = "; sky bundles " + ", ".join(
+                f"fibers {r[0] + 1}-{r[-1] + 1} {np.median(g[r]):.3f}" for r in big)
+    print(f"[skysub] gray factors from {len(cols)} sky lines"
+          + (f" ({', '.join(f'{v:.1f}' for v in wl)} A)" if wl else "")
+          + (f": sky fibers {sky_med:.3f}" if sky is not None else ":")
+          + f", object fibers {obj_med:.3f} (scatter {100 * sct:.1f}%), range "
+          f"{np.min(g):.3f}-{np.max(g):.3f}{blocks}; divided out before the sky subtraction")
+
+
 def _skysub(ctx):
     from .core import skysub as csky
     if ctx.rss is None:
@@ -1426,6 +1506,7 @@ def _skysub(ctx):
                            "this frame — run the preceding stages (or check that "
                            "their cached products are in the output dir)")
         return None
+    _sky_gray(ctx)
     p = ctx.cfg.skysub
     if str(getattr(p, "method", "zones")) == "sky_frame":
         from .containers import RSS

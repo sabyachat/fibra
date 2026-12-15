@@ -27,6 +27,9 @@ from dataclasses import asdict, is_dataclass
 from typing import Dict, List, Optional
 
 
+_SKY_GRAY_KEYS = ("gray_from_sky", "sky_nlines")
+
+
 def stage_params(cfg, stage: str) -> dict:
     """Effective parameter dict for a stage (its config dataclass), or {}."""
     if stage == "flatfield":
@@ -37,6 +40,9 @@ def stage_params(cfg, stage: str) -> dict:
             s = getattr(cfg, sec, None)
             if is_dataclass(s):
                 out[sec] = asdict(s)
+        # the sky-line gray factors act in skysub, not here
+        for k in _SKY_GRAY_KEYS:
+            out.get("illum", {}).pop(k, None)
         return out
     if hasattr(cfg, stage):
         sec = getattr(cfg, stage)
@@ -89,6 +95,10 @@ def stage_params(cfg, stage: str) -> dict:
                                 break
             if stage == "skysub" and out.get("method") == "sky_frame":
                 out["sky_frame_sha1"] = _file_sha1(out.get("sky_frame", ""))
+            if stage == "skysub":
+                il = getattr(cfg, "illum", None)
+                if is_dataclass(il):
+                    out["illum_sky_gray"] = {k: getattr(il, k, None) for k in _SKY_GRAY_KEYS}
             return out
     return {}
 
@@ -138,10 +148,14 @@ def _file_sha1(path) -> str:
 #              legacy joint reports (N^-1)_ii as its variance, couples 3
 #              neighbours by default, and no joint extraction gets the boxcar
 #              cross-talk correction on top.
+#   flatfield 1, skysub 1: illum.gray_from_sky moves from the flat-field
+#              stage (where it measured the flat, which has no sky lines) to
+#              skysub, measured on and applied to each science frame.
 #   extract 6: joint G+L with a disc core fits the disc radius of every trace
 #              on the flat (extract.joint_trace_disc) and flags traces with a
 #              flat residual above extract.joint_flag_resid.
-STAGE_REVISION = {"detproc": 2, "wavecal": 3, "extract": 6, "traceflex": 2, "cosrem": 1, "cube": 1}
+STAGE_REVISION = {"detproc": 2, "wavecal": 3, "extract": 6, "traceflex": 2, "cosrem": 1, "cube": 1,
+                  "flatfield": 1, "skysub": 1}
 
 
 def cumulative_keys(frame_id: str, stages: List[str], cfg,

@@ -1,6 +1,30 @@
 # Changes
 
-## 0.2.10 (unreleased)
+## 0.2.11 (unreleased)
+
+- **Sky-line gray factors on the science.** `illum.gray_from_sky` measured
+  its factors on the frame the flat-field stage corrects, which in the
+  standard mode is the extracted flat, with no sky lines, so the option did
+  nothing useful. The factors are now measured on each science frame in the
+  skysub stage, after the wavelength calibration and the flexure correction
+  (a line sits at the same column in every fiber), from the `sky_nlines`
+  brightest lines of the sky-fiber median, normalised to median 1 over the
+  fibers; the frame's flux is divided by them (variance by the square) before
+  the sky is subtracted, on top of the flat field and the input-illumination
+  correction. The factors go to `<frame>_skygray.csv` and the header
+  (SKYGRAY, SKYGNL, SKYGSKY, SKYGOBJ, SKYGLO, SKYGHI, SKYGSCT, SKYGWL; the
+  QA reads SKYGSKY, SKYGOBJ, SKYGSCT); the log gives the factor of each sky
+  bundle. The option is off by default.
+- On SMI-300 (1-159093, exposures 0156/0157/0158), after the flat field and
+  the fiber-map illumination correction, the sky bundles need factors of
+  0.88/0.94/1.01 (left) and 1.19/1.18/1.19 (right) against 1.00 for the
+  object fibers; with them the median sky-line residual of the sky-fiber
+  global sky falls from about 10 % to about 4.7 %, against a noise floor of
+  about 3.8 %.
+- The gray keys now key the skysub product and no longer the flat-field
+  product. Stage revisions: flatfield 1, skysub 1.
+
+## 0.2.10 (2026-12-10)
 
 - **Disc radius per trace.** With the flat-topped (disc) core, the whole-slit
   fit of every flat cut takes the disc radius from a smooth function along

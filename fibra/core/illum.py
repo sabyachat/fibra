@@ -139,12 +139,15 @@ def smooth_throughput_model(flat_rss: RSS, *, order_fiber: int = 3,
 
 
 def gray_from_skylines(rss: RSS, *, is_sky: Optional[np.ndarray] = None,
-                       nlines: int = 5, window: int = 5) -> np.ndarray:
+                       nlines: int = 5, window: int = 5, return_lines: bool = False):
     """Per-fiber gray throughput factors from the brightest sky emission lines
     in a science frame (every fiber sees the same sky, so line-flux ratios give
     fiber-to-fiber throughput with no extra calibration exposure). Median over
     ``nlines`` lines; background = median of two flanking windows; factors are
-    normalised to median 1. Fibers without a positive measurement get 1.0."""
+    normalised to median 1. Fibers without a positive measurement get 1.0.
+    The frame must be on a common wavelength grid (after wavelength
+    calibration), so a line sits at the same column in every fiber.
+    ``return_lines``: also return the line columns used."""
     F = np.asarray(rss.flux, float)
     nfib, npix = F.shape
     rows = (np.where(np.asarray(is_sky, bool))[0]
@@ -164,19 +167,37 @@ def gray_from_skylines(rss: RSS, *, is_sky: Optional[np.ndarray] = None,
             if med[c] >= med[max(0, c - 1)] and med[c] >= med[min(npix - 1, c + 1)]:
                 peaks.append(int(c))
     if not peaks:
-        return np.ones(nfib)
+        return (np.ones(nfib), []) if return_lines else np.ones(nfib)
     per_line = []
     for c in peaks:
         sig = F[:, c - w:c + w + 1].sum(axis=1)
-        bg = np.median(np.concatenate(
-            [F[:, c - 3 * w:c - 2 * w], F[:, c + 2 * w:c + 3 * w]], axis=1), axis=1)
+        with np.errstate(all="ignore"):
+            bg = np.nanmedian(np.concatenate(
+                [F[:, c - 3 * w:c - 2 * w], F[:, c + 2 * w:c + 3 * w]], axis=1), axis=1)
         lf = sig - bg * (2 * w + 1)
         m = np.nanmedian(lf[rows][lf[rows] > 0]) if np.any(lf[rows] > 0) else 1.0
         per_line.append(lf / (m or 1.0))
-    fac = np.nanmedian(np.vstack(per_line), axis=0)
+    with np.errstate(all="ignore"):
+        fac = np.nanmedian(np.vstack(per_line), axis=0)
     fac = np.where(np.isfinite(fac) & (fac > 0), fac, 1.0)
     fac /= np.median(fac) or 1.0
-    return fac
+    return (fac, peaks) if return_lines else fac
+
+
+def apply_sky_gray(rss: RSS, factors: np.ndarray) -> RSS:
+    """Divide every fiber of a science frame by its sky-line gray factor
+    (flux / g, variance / g^2); a non-positive or non-finite factor is 1."""
+    import copy
+    g = np.asarray(factors, float)
+    if g.size != rss.n_fiber:
+        raise ValueError(f"gray factors length {g.size} != n_fiber {rss.n_fiber}")
+    g = np.where(np.isfinite(g) & (g > 0), g, 1.0)
+    out = copy.copy(rss)
+    out.flux = np.asarray(rss.flux, float) / g[:, None]
+    out.var = None if rss.var is None else np.asarray(rss.var, float) / g[:, None] ** 2
+    out.mask = None if rss.mask is None else rss.mask.copy()
+    out.header = rss.header.copy()
+    return out
 
 
 def apply_illumination(rss: RSS, *, source: str = "fibermap",

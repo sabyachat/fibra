@@ -1116,8 +1116,10 @@ the correction's own noise collapses while the true gradient is preserved, and
 its residual scatter is propagated into the variance. `illum.min_throughput`
 FLAGS fibers below a relative floor instead of boosting them;
 `illum.shrinkage: true` uses the Wiener form `t/(t^2+sigma_t^2)` (bounded
-variance, small book-kept bias); `illum.gray_from_sky: true` refines per-fiber
-gray factors from the brightest sky lines of each science frame. The
+variance, small book-kept bias); `illum.gray_from_sky: true` measures per-fiber
+gray factors on the brightest sky lines of each science frame and divides the
+frame by them before the sky is subtracted (skysub stage, after wavecal and
+flexure; factors in `<frame>_skygray.csv` and the SKYG* header cards). The
 flat-fielding division also propagates the master flat's own variance, so edge
 fibers carry honest errors and downstream inverse-variance weighting
 de-weights them automatically.

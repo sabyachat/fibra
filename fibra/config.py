@@ -154,7 +154,7 @@ class IllumParams:
     surface_sigma: float = 3.0     # smooth model: sigma clip on the surface fit
     min_throughput: float = 0.0    # relative floor; fibers below are FLAGGED, not boosted (0 = off)
     shrinkage: bool = False        # Wiener t/(t^2+sigma_t^2) instead of 1/t (smooth model)
-    gray_from_sky: bool = False    # refine per-fiber gray factors from sky lines in each science frame
+    gray_from_sky: bool = False    # divide each science frame by per-fiber gray factors from its own sky lines (in skysub, after wavecal and flexure, before the sky is subtracted)
     sky_nlines: int = 5            # how many sky lines to use when gray_from_sky
 
 
@@ -650,8 +650,8 @@ class ReductionConfig:
         "illum.surface_sigma": "smooth model: sigma-clip threshold when fitting the surface (rejects dead/deviant fibers)",
         "illum.min_throughput": "relative throughput floor (fraction of the peak fiber). Fibers below it are FLAGGED in the mask instead of being boosted -- boosting them only amplifies noise. 0 disables",
         "illum.shrinkage": "apply the Wiener form t/(t^2+sigma_t^2) instead of 1/t: identical where the model is well measured, rolls off where sigma_t ~ t (bounded variance, small book-kept flux bias). Needs model: smooth",
-        "illum.gray_from_sky": "refine the per-fiber gray factors from the brightest sky emission lines of each science frame (every fiber sees the same sky) -- no extra calibration exposure needed",
-        "illum.sky_nlines": "number of sky lines used by gray_from_sky",
+        "illum.gray_from_sky": "measure per-fiber gray factors on the brightest sky emission lines of each science frame (every fiber sees the same sky) and divide that frame by them (variance by the square) before the sky is subtracted, on top of the flat field and the input-illumination correction. Measured in the skysub stage, on the wavelength-calibrated and flexure-corrected frame, so every line sits at the same column in every fiber; normalised to median 1 over the fibers. Corrects a throughput of the sky fibers that differs from the flat's and changes along the track, which would otherwise appear as a sky residual in every fiber. The factors go to <frame>_skygray.csv and the header (SKYGRAY, SKYGNL, SKYGSKY, SKYGOBJ, SKYGLO, SKYGHI, SKYGSCT, SKYGWL). No extra calibration exposure needed",
+        "illum.sky_nlines": "number of sky lines used by gray_from_sky (the brightest in the sky-fiber median; the factor of a fiber is the median over the lines)",
         "crosstalk.enabled": "master on/off switch for the wing cross-talk correction; even when on, nothing runs until crosstalk.pinhole is set. The correction is OPTIONAL either way",
         "crosstalk.pinhole": "raw 2-D pinhole-mask frame with isolated traces. When set, extraction is followed by a wing cross-talk correction: each pinhole trace defines a slit zone (nearest-pinhole in y, symmetric about the trace) whose measured profile gives the fraction of every fiber's flux that lands in its neighbours' apertures",
         "crosstalk.n_traces": "number of pinhole spots along the slit; each becomes one slit zone with its own wing profile",

@@ -57,9 +57,10 @@ P["illum.surface_sigma"] = dict(acts=r"Smooth model: rejection limit, in standar
 P["illum.min_throughput"] = dict(acts=r"Fibers whose median factor is below this fraction of the largest are masked instead of scaled up. 0 switches it off.", typical=r"0.1--0.3 when dead or broken fibers exist; dividing by a very small throughput multiplies their noise.")
 P["illum.shrinkage"] = dict(acts=r"Smooth model: replaces $1/t$ by $t/(t^2+\sigma_t^2)$, equal to $1/t$ where the model is well determined and smaller where it is not.", typical=r"Off; on for flats with very faint fibers, accepting a small, recorded bias in their flux.")
 P["illum.gray_from_sky"] = dict(
-    acts=r"Multiplies the gray term by factors measured on the brightest sky lines of the frame being corrected (\code{gray\_from\_skylines}: line flux per fiber, normalised to median 1).",
-    works=r"In the \code{flatfield} stage the corrected frame is the flat, which holds no sky lines; the option is designed for the legacy \p{flatnorm.target} \code{science}. Section~\ref{sec:skygray} applies the same factors to the science and shows their effect.",
-    typical=r"Off in the \code{flatfield} stage.")
+    acts=r"Divides every science frame by per-fiber gray factors measured on its own brightest sky lines (\code{gray\_from\_skylines}: line flux per fiber, normalised to median 1), in the \code{skysub} stage after the wavelength calibration and the flexure correction, before the sky is subtracted (Section~\ref{sec:skygraystage}).",
+    works=r"Corrects a throughput of the sky fibers on the sky that differs from the flat's; the sky continuum and line model are measured on the sky fibers (Section~\ref{sec:skygray}).",
+    typical=r"On when the sky bundles' sky-line flux differs from the object fibers' after the flat field (the log line of the factors shows it); off by default.",
+    signs=r"\code{SKYGSKY} far from 1, or sky bundles with different factors in the log; a sky residual of opposite sign on the two sides of the field without it.")
 P["illum.sky_nlines"] = dict(acts=r"Number of the brightest sky lines used by \p{gray\_from\_sky}; the factor is the median over them.", typical=r"5--10 isolated lines.")
 
 # ------------------------------------------------------------------ wavecal

@@ -1,5 +1,5 @@
 """Detailed parameter entries, part D: the parameters added in fibra 0.2.5 to
-0.2.10 (chip gaps, trace flexure, the joint profile model, sky-combination and
+0.2.11 (chip gaps, trace flexure, the joint profile model, sky-combination and
 zoning options, telluric airmass scaling, frame combination). Same keys as
 pdoc_a."""
 
