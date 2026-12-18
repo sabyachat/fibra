@@ -164,7 +164,7 @@ fibra masters     <config.yaml> --type {bias|dark|flat|arc} [--frames ...]   # b
 fibra tune        <config.yaml> --stage <name> [--flat F | --arc A | --rss R | --std S] [--ext N]
 #                  (inputs OPTIONAL: resolved from the config/manifest/products; flags override)
 fibra contam      <config.yaml> [--flat F] [--slit-sections 4] [--lambda-sections 3]
-                  [--threshold 5] [--auto] [--apply] [--deblend] [--out DIR]   # contamination map (§3.2)
+                  [--threshold 5] [--auto] [--apply] [--fit ee|window] [--deblend] [--out DIR]   # contamination map (§3.2)
 fibra run         <config.yaml> [--stage s1,...] [--arc A] [--std S]
                   [--from STAGE] [--only STAGE] [--reuse] [--force] [--sample N]   # resume (§11)
 fibra qa          <config.yaml>                                # print last QA report (§11)
@@ -269,13 +269,24 @@ the enclosed light changes, because the light in the cut that is not in the
 fibers' cores is then mostly removed.
 
 How it is measured: `--cuts` cross-cuts (default 15), each the median of 41
-columns; every trace is fitted with a Gaussian plus a constant within
-±pitch/2. A fit more than 1.4 times wider than the cut's median is refitted
+columns. With `extract.contam_fit: ee` (the default, `--fit ee`) the background
+of a cut is taken from the rows with no fibre light (farther than
+`contam_free_dist`, 0 = 0.8 × the pitch, from every trace: block gaps and the
+rows beyond the slit ends), a median per segment joined by a shape-preserving
+curve (PCHIP) and held at or above zero; a Gaussian is fitted to every trace's
+core (±pitch/4, no constant), and all Gaussians of a block are refitted
+together, so the light between fibres is shared by the neighbours' own models
+and the Gaussian area is the fibre's 100 % EE. A trace is accepted where
+|log10(data/model)| stays below `contam_accept` (0.1) in every row within
+±pitch/2 (model = Gaussians + background); the log gives the largest value,
+the Gaussian and background shares of the light and the count above the
+limit (flag 4). With `--fit window` (SMI Paper II) every trace is fitted with
+a Gaussian plus a constant within ±pitch/2. A fit more than 1.4 times wider than the cut's median is refitted
 with a straight-line background (fibers beside a gap or at a slit end). The
 contamination is the Gaussian flux of the three neighbours on each side inside
 the aperture over all Gaussian flux inside it, a lower bound because the
-neighbours' extended wings are not modelled; `--deblend` refits after
-subtracting the neighbours' cores, which gives the upper side of the range. The
+neighbours' extended wings are not modelled; with `--fit window`, `--deblend`
+refits after subtracting the neighbours' cores. The
 enclosed light is the fiber's Gaussian flux inside the aperture times the
 cut's core fraction (`--core-only` drops that factor). Slit sections pool both
 halves of the slit by default (S1 at the centre); `--no-fold` runs them from

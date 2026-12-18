@@ -559,6 +559,7 @@ def _flat_aploss_model(ctx, coeffs):
     h.update(repr((p.background, p.b_sample, p.b_order, p.b_function, p.b_niterate,
                    p.b_low_reject, p.b_high_reject, p.bg2d_anchors, p.bg2d_nsum,
                    p.bg2d_slit_method, p.bg2d_slit_order)).encode())
+    h.update(repr(sorted(ct.fit_kwargs(p).items())).encode())
     key = h.hexdigest()[:16]
     cache = os.path.join(ctx.out, "aploss_flat_fits.npz")
     kfile = cache + ".key"
@@ -570,7 +571,10 @@ def _flat_aploss_model(ctx, coeffs):
         print(f"[extract] aperture-loss: fitting the {len(coeffs)} traces of "
               f"{os.path.basename(path)} in 15 cuts, {desc}")
         m = ct.measure(img.data, coeffs, ncuts=15,
-                       plate=float(getattr(ctx.spec, "plate_scale", 1.0) or 1.0), background=bg)
+                       plate=float(getattr(ctx.spec, "plate_scale", 1.0) or 1.0), background=bg,
+                       **ct.fit_kwargs(p))
+        if ct.describe_fit(m):
+            print(f"[extract] aperture-loss: {ct.describe_fit(m)}")
         try:
             ct.save_measurement(m, cache)
             with open(kfile, "w") as fh:

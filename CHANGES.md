@@ -1,6 +1,38 @@
 # Changes
 
-## 0.2.12 (unreleased)
+## 0.2.13 (unreleased)
+
+- **100% EE fit of the flat for the contamination and the aperture loss**
+  (`extract.contam_fit: ee`, the new default; `fibra contam --fit`). The
+  Gaussian + constant fitted within +-pitch/2 of each trace took in
+  neighbour light and left it to the constant, so the Gaussians held only
+  part of the fibre's light. Per cut, with p the median gap of the trace
+  polynomials, the background is now taken from the rows with no fibre light
+  (farther than `contam_free_dist`, 0 = 0.8 p, from every trace: block gaps
+  and up to 3 p beyond the outer traces), a median per segment joined by a
+  shape-preserving cubic (PCHIP) and held at or above zero; a Gaussian (no
+  constant) is fitted to every trace's core (+-p/4), and all Gaussians of a
+  block are refitted together on the background-subtracted cut
+  (noise-weighted, centre within +-p/4, width 0.3 to p). A trace is accepted
+  where |log10(data/model)| (model = Gaussians + background) stays below
+  `contam_accept` (0.1) in every row within +-p/2 (flag 4 otherwise). The
+  Gaussian area is then the 100% EE, and the contamination is the
+  neighbours' Gaussian light in the aperture over all Gaussian light in it.
+  `contam_fit: window` keeps the SMI Paper II fit (with `--deblend`,
+  `refit_ratio`); the measurement records the fit, the acceptance values,
+  the segment count and the Gaussian and background shares of the light.
+- On the SMI-300 flat (15 cuts, 244 traces, 12 s): 8 fibre-free segments
+  per cut; every trace accepted in every cut (largest |log10(data/model)|
+  0.050-0.097, median 0.008-0.053); Gaussians 67-80% of the light and
+  Gaussians + background 99.7-100.0%; the 100% EE is 1.03-1.07 times the
+  window fit's Gaussian over columns 2270-4070, 1.26 at column 20 and 2.61
+  at column 6320, where the window's constant took most of the light;
+  contamination at +-5.4 px 1.0-1.7% over columns 20-4970, rising to 5.4%
+  at column 6320 (window fit 0.7-1.7%).
+- The aperture-loss profile from the flat uses the same fit (its cache is
+  keyed by it).
+
+## 0.2.12 (2026-12-14)
 
 - **Offsets from cubes in physical flux units.** The cross-correlation of
   `fibra offsets` (Frame Combination, *Measure from cubes*) fitted

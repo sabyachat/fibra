@@ -23,9 +23,11 @@ median contamination, and moving either one switches to that way of setting.
 **Close** saves the products and applies the apertures to the extraction
 window and its aperture table; **Cancel** closes without applying.
 
-The neighbours' extended wings are not modelled, so the contamination is a
-lower bound. **deblend neighbours** refits each trace after subtracting its
-neighbours' Gaussians, which keeps their light out of the fitted constant.
+The fit follows extract.contam_fit: with ee (the default) the background comes
+from the fibre-free rows and the Gaussians are fitted to the cores and then
+together, so the Gaussian area is the 100% EE; with window a Gaussian plus a
+constant is fitted within +-pitch/2 of each trace. **deblend neighbours**
+(window alone) refits each trace after subtracting its neighbours' Gaussians.
 """
 from __future__ import annotations
 
@@ -78,9 +80,10 @@ class ContaminationMap(InteractiveStage):
         self.say(f"measuring {len(self.coeffs)} traces in {self.ncuts} cuts"
                  f"{' (deblending neighbours)' if self.deblend else ''}, {self.bg_desc}…")
         self.fig.canvas.draw(); self.fig.canvas.flush_events()
+        fk = ct.fit_kwargs(self.config.extract)
         self.m = ct.measure(self.data, self.coeffs, ncuts=self.ncuts, half=20,
                             plate=self.plate, deblend=2 if self.deblend else 0,
-                            background=self.background)
+                            background=self.background, **fk)
         self._grids()
         if self.wmax is None:
             self.wmax = float(np.round(0.6 * np.median(self.m.pitch) * 2) / 2)

@@ -3,7 +3,26 @@ fibra.core.contamination
 ------------------------
 Fiber-to-fiber contamination of the extraction aperture, measured on the flat.
 
-The method follows the SMI Paper II extraction-width analysis:
+Two fits of the flat are offered (``measure(fit=...)``):
+
+* ``fit="ee"`` (default), the 100% EE fit: per cut, with ``p`` the median gap
+  of the trace polynomials there, the background is taken from the rows that
+  hold no fibre light (farther than ``free_dist``, default 0.8 p, from every
+  trace centre: block gaps, and up to 3 p beyond the outer traces), a median
+  per segment joined by a shape-preserving cubic (PCHIP), held at or above
+  zero (:func:`free_background`), and subtracted from the cut; a Gaussian
+  (no constant) is fitted to the core of every trace, within +- p/4 of its
+  centre, so no neighbour data enter; all Gaussians of a block (split at
+  gaps over 1.5 p) are refitted together on the background-subtracted cut
+  (noise-weighted, centre within +- p/4, width 0.3 to p), so the light
+  between fibres is shared by the neighbours' own models. A trace is
+  accepted where |log10(data/model)| (model = Gaussians + background) stays
+  below ``accept`` in every row within +- p/2 (flag 4 otherwise). The
+  Gaussian area is then the fibre's 100% EE, and the contamination below
+  uses these Gaussians. Known misfit: a flat-topped fibre image leaves a
+  ripple of a few percent at each fibre.
+* ``fit="window"``, the SMI Paper II extraction-width analysis, steps 1-4
+  below:
 
 1. ``ncuts`` cross-cuts are taken along the dispersion, each the median of
    ``2*half + 1`` columns. A cut whose summed signal is below ``min_signal`` of
@@ -83,6 +102,12 @@ class Measurement:
     flags: Optional[np.ndarray] = None   # (nfib, ncut): 0 fit, 1 sloped-background refit, 2 width limited, 3 dropped
     bg_mode: str = "none"                # background removed before the fits: none | surface | fit
     y_trace: Optional[np.ndarray] = None # (nfib, ncut) trace row at each cut (fit centre - trace = profile offset)
+    fit: str = "window"                  # ee: fibre-free background + core + joint Gaussians | window: Gaussian + constant in +-pitch/2
+    logres: Optional[np.ndarray] = None  # (nfib, ncut) ee: max |log10(data/model)| within +-pitch/2 of the trace
+    nseg: Optional[np.ndarray] = None    # (ncut,) ee: fibre-free segments that set the background
+    g_frac: Optional[np.ndarray] = None  # (ncut,) ee: Gaussian light / all light of the cut
+    bg_frac: Optional[np.ndarray] = None # (ncut,) ee: background light / all light of the cut
+    accept: float = float("nan")         # ee: acceptance limit on logres
 
     @property
     def nfib(self) -> int:
@@ -148,6 +173,28 @@ def _fit_one(prof, y0, half_win, ny, s_max=None, linear=False):
     return p
 
 
+def fit_kwargs(p) -> dict:
+    """The fit options of :func:`measure` from an ``extract`` config block."""
+    fd = float(getattr(p, "contam_free_dist", 0.0) or 0.0)
+    return dict(fit=str(getattr(p, "contam_fit", "ee") or "ee"),
+                accept=float(getattr(p, "contam_accept", 0.1)),
+                free_dist=(fd if fd > 0 else None))
+
+
+def describe_fit(m) -> str:
+    """A line on the 100% EE fit of a measurement (empty for 'window')."""
+    if getattr(m, "fit", "window") != "ee" or m.logres is None:
+        return ""
+    with np.errstate(all="ignore"):
+        nfail = int((m.flags == 4).sum()) if m.flags is not None else 0
+        return (f"100% EE fit: background from {int(np.median(m.nseg))} fibre-free segments per cut; "
+                f"Gaussians {100 * np.nanmin(m.g_frac):.0f}-{100 * np.nanmax(m.g_frac):.0f}% of the "
+                f"light, Gaussians + background {100 * np.nanmin(m.g_frac + m.bg_frac):.1f}-"
+                f"{100 * np.nanmax(m.g_frac + m.bg_frac):.1f}%; largest |log10(data/model)| within "
+                f"+-pitch/2 {np.nanmax(m.logres):.3f} (median {np.nanmedian(m.logres):.3f}); "
+                f"{nfail} trace-cut(s) above the acceptance limit {m.accept:g}")
+
+
 def background_spec(p, data):
     """The extraction's background subtraction as a ``measure(background=)``
     argument, from an ``extract`` config block ``p`` and the flat ``data``.
@@ -192,11 +239,179 @@ def _apall_rows(prof, y0, rows, spec):
     return A @ coef[:, 0]
 
 
+# ---------------------------------------------------------------------------
+# 100% EE fit (fit="ee"): fibre-free background, core Gaussians, joint refit
+# ---------------------------------------------------------------------------
+def free_background(prof, centres, pitch, *, free_dist=None, reach=None, min_rows=3):
+    """Background of a cut from the rows that hold no fibre light.
+
+    Rows farther than ``free_dist`` (default 0.8 pitch) from every trace
+    centre, and within ``reach`` (default 3 pitch) of the outer traces, form
+    the fibre-free segments (block gaps and the rows beyond the slit ends);
+    the median of every segment of at least ``min_rows`` rows, placed at the
+    segment's centre, is joined by a shape-preserving cubic (PCHIP), held flat
+    beyond the outer segments and at or above zero. Returns ``(bg, nseg)``,
+    ``bg`` over all rows of the cut."""
+    from scipy.interpolate import PchipInterpolator
+    prof = np.asarray(prof, float)
+    ny = prof.size
+    rows = np.arange(ny, dtype=float)
+    c = np.sort(np.asarray(centres, float))
+    c = c[np.isfinite(c)]
+    fd = 0.8 * pitch if free_dist is None else float(free_dist)
+    rc = 3.0 * pitch if reach is None else float(reach)
+    if c.size == 0:
+        return np.zeros(ny), 0
+    dist = np.min(np.abs(rows[:, None] - c[None, :]), axis=1)
+    free = (dist > fd) & (rows >= c[0] - rc) & (rows <= c[-1] + rc) & np.isfinite(prof)
+    idx = np.where(free)[0]
+    xs, vs = [], []
+    if idx.size:
+        runs = np.split(idx, np.where(np.diff(idx) > 1)[0] + 1)
+        for r in runs:
+            if r.size >= min_rows:
+                xs.append(float(r.mean())); vs.append(float(np.median(prof[r])))
+    nseg = len(xs)
+    if nseg == 0:
+        return np.zeros(ny), 0
+    if nseg == 1:
+        return np.full(ny, max(vs[0], 0.0)), 1
+    f = PchipInterpolator(np.array(xs), np.array(vs), extrapolate=False)
+    bg = f(rows)
+    bg = np.where(rows < xs[0], vs[0], bg)
+    bg = np.where(rows > xs[-1], vs[-1], bg)
+    return np.clip(bg, 0.0, None), nseg
+
+
+def _gauss(y, a, mu, s):
+    return a * np.exp(-0.5 * ((y - mu) / s) ** 2)
+
+
+def _fit_core(prof, y0, pitch, ny):
+    """Gaussian (no constant) fitted to the core of a trace: rows within
+    +- pitch/4 of ``y0``. Returns (amp, mu, sigma) or None."""
+    hw = 0.25 * pitch
+    lo, hi = int(max(0, np.ceil(y0 - hw))), int(min(ny - 1, np.floor(y0 + hw)))
+    yy = np.arange(lo, hi + 1, dtype=float)
+    vv = prof[lo:hi + 1]
+    ok = np.isfinite(vv)
+    if ok.sum() < 3:
+        return None
+    yy, vv = yy[ok], vv[ok]
+    a0 = float(np.max(vv))
+    if a0 <= 0:
+        return None
+    try:
+        p, _ = curve_fit(_gauss, yy, vv, p0=(a0, y0, 0.25 * pitch),
+                         bounds=([0.0, y0 - hw, 0.3], [np.inf, y0 + hw, pitch]), maxfev=600)
+    except Exception:
+        return None
+    return p if np.all(np.isfinite(p)) and p[0] > 0 else None
+
+
+def _fit_group(prof, rows, a0, mu0, s0, seeds, pitch, w):
+    """All Gaussians of a group fitted together on ``prof[rows]``
+    (noise-weighted by ``w``), centres within +- pitch/4 of the seeds, widths
+    0.3 to pitch."""
+    from scipy.optimize import least_squares
+    n = a0.size
+    y = rows.astype(float)
+    z = prof[rows]
+    ok = np.isfinite(z)
+    y, z, ww = y[ok], z[ok], w[rows][ok]
+
+    def model_terms(p):
+        a, m, s = p[:n], p[n:2 * n], p[2 * n:]
+        u = (y[:, None] - m[None, :]) / s[None, :]
+        e = np.exp(-0.5 * u ** 2)
+        return a, m, s, u, e
+
+    def resid(p):
+        a, m, s, u, e = model_terms(p)
+        return ww * (z - e @ a)
+
+    def jac(p):
+        a, m, s, u, e = model_terms(p)
+        J = np.hstack([e, e * a[None, :] * u / s[None, :], e * a[None, :] * u ** 2 / s[None, :]])
+        return -ww[:, None] * J
+
+    hw = 0.25 * pitch
+    lb = np.r_[np.zeros(n), seeds - hw, np.full(n, 0.3)]
+    ub = np.r_[np.full(n, np.inf), seeds + hw, np.full(n, pitch)]
+    x0 = np.clip(np.r_[a0, mu0, s0], lb + 1e-9, np.where(np.isfinite(ub), ub - 1e-9, ub))
+    sol = least_squares(resid, x0, jac=jac, bounds=(lb, ub), x_scale="jac", max_nfev=200)
+    return sol.x[:n], sol.x[n:2 * n], sol.x[2 * n:]
+
+
+def _measure_cut_ee(prof, seeds, ny, *, free_dist=None, reach=None, accept=0.1,
+                    gap_ratio=1.5):
+    """The 100% EE fit of a cut (module notes, ``fit='ee'``). ``seeds`` the
+    trace centres at the cut (any order). Returns dict of per-trace arrays in
+    the order of ``seeds`` (amp, mu, sigma, bg_at_mu, logres, flag) and the
+    cut's pitch, background, segment count and Gaussian fraction."""
+    nfib = seeds.size
+    order = np.argsort(seeds)
+    s_sorted = seeds[order]
+    inside = (s_sorted >= 0) & (s_sorted < ny)
+    p = float(np.median(np.diff(s_sorted)))
+    bg, nseg = free_background(prof, s_sorted[inside], p, free_dist=free_dist, reach=reach)
+    d = prof - bg
+    A = np.full(nfib, np.nan); M = A.copy(); S = A.copy(); flag = np.zeros(nfib, np.int8)
+    for i in order:
+        if not (0 <= seeds[i] < ny):
+            continue
+        r = _fit_core(d, seeds[i], p, ny)
+        if r is None:
+            flag[i] = 3
+        else:
+            A[i], M[i], S[i] = r
+    w = 1.0 / np.sqrt(np.clip(np.nan_to_num(prof), 0.0, None) + 1.0)
+    # groups split at the block gaps
+    srt = [i for i in order if np.isfinite(A[i])]
+    if srt:
+        sv = seeds[srt]
+        cuts_at = np.where(np.diff(sv) > gap_ratio * p)[0] + 1
+        for grp in np.split(np.array(srt), cuts_at):
+            sg = seeds[grp]
+            r0 = int(max(0, np.floor(sg.min() - p))); r1 = int(min(ny - 1, np.ceil(sg.max() + p)))
+            try:
+                a_, m_, s_ = _fit_group(d, np.arange(r0, r1 + 1), A[grp], M[grp], S[grp], sg, p, w)
+                A[grp], M[grp], S[grp] = a_, m_, s_
+            except Exception:
+                pass
+    rows = np.arange(ny, dtype=float)
+    ok = np.isfinite(A)
+    model = np.zeros(ny)
+    for i in np.where(ok)[0]:
+        model += _gauss(rows, A[i], M[i], S[i])
+    # acceptance on the cut as measured: data against Gaussians + background
+    full = model + bg
+    logres = np.full(nfib, np.nan)
+    for i in np.where(ok)[0]:
+        sel = (np.abs(rows - M[i]) <= 0.5 * p) & np.isfinite(prof) & (prof > 0) & (full > 0)
+        if sel.sum() >= 3:
+            logres[i] = float(np.max(np.abs(np.log10(prof[sel] / full[sel]))))
+    flag[ok & np.isfinite(logres) & (logres >= accept)] = 4
+    lo_r = int(max(0, np.nanmin(s_sorted[inside]) - p)) if inside.any() else 0
+    hi_r = int(min(ny, np.nanmax(s_sorted[inside]) + p + 1)) if inside.any() else ny
+    tot = float(np.nansum(d[lo_r:hi_r]))
+    gsum = float(np.nansum(A[ok] * S[ok]) * np.sqrt(2 * np.pi))
+    bg_mu = np.full(nfib, np.nan)
+    bg_mu[ok] = np.interp(M[ok], rows, bg)
+    return dict(amp=A, mu=M, sigma=S, bg_mu=bg_mu, logres=logres, flag=flag, pitch=p,
+                bg=bg, nseg=nseg, f_core=(np.clip(gsum / tot, 0.0, 1.0) if tot > 0 else np.nan),
+                signal=float(np.nansum(prof[lo_r:hi_r])),
+                light=float(np.nansum(prof[lo_r:hi_r])),
+                bg_light=float(np.nansum(bg[lo_r:hi_r])), g_light=gsum)
+
+
 def measure(data, coeffs, *, ncuts: int = 15, half: int = 20, nneigh: int = 3,
             min_signal: float = 0.05, min_fit: float = 0.95, plate: float = 1.0,
             col_range: Optional[tuple] = None, deblend: int = 0,
             refit_ratio: Optional[float] = 1.4, max_sigma_ratio: float = 1.8,
-            background: Optional[dict] = None, progress=None) -> Measurement:
+            background: Optional[dict] = None, progress=None, fit: str = "ee",
+            free_dist: Optional[float] = None, reach: Optional[float] = None,
+            accept: float = 0.1) -> Measurement:
     """Fit every trace in ``ncuts`` cross-cuts of ``data`` (a flat).
 
     ``coeffs`` are the extraction trace polynomials (np.polyval convention, one
@@ -205,7 +420,25 @@ def measure(data, coeffs, *, ncuts: int = 15, half: int = 20, nneigh: int = 3,
     ``max_sigma_ratio`` control the refit of wide fits (module notes, step 2).
     ``background`` is the extraction's background subtraction, from
     :func:`background_spec` (None: the flat as it is).
-    ``progress(k, n)`` is called after each cut."""
+    ``progress(k, n)`` is called after each cut.
+
+    ``fit`` = ``"ee"`` (default): the 100% EE fit (module notes): background
+    from the fibre-free rows (:func:`free_background`, ``free_dist`` and
+    ``reach``), a Gaussian per trace on its core (+- pitch/4), all Gaussians of
+    a block refitted together, acceptance ``|log10(data/model)| < accept``
+    within +- pitch/2 of every trace (flag 4 where not met). An apall
+    ``background`` is not used with this fit (the fibre-free background takes
+    its place); a surface is subtracted first. ``deblend``, ``refit_ratio``
+    and ``max_sigma_ratio`` act on ``fit="window"`` alone, the Gaussian +
+    constant in +- pitch/2 of SMI Paper II."""
+    fit = str(fit or "ee").lower()
+    if fit not in ("ee", "window"):
+        raise ValueError(f"fit must be 'ee' or 'window', not {fit!r}")
+    if fit == "ee":
+        return _measure_ee(data, coeffs, ncuts=ncuts, half=half, nneigh=nneigh,
+                           min_signal=min_signal, min_fit=min_fit, plate=plate,
+                           col_range=col_range, background=background, progress=progress,
+                           free_dist=free_dist, reach=reach, accept=accept)
     d = np.asarray(data, float)
     bg_mode = str((background or {}).get("mode", "none"))
     if bg_mode == "surface":
@@ -328,6 +561,63 @@ def measure(data, coeffs, *, ncuts: int = 15, half: int = 20, nneigh: int = 3,
                        slit=(mu_k - y_ref) * float(plate), plate=float(plate),
                        nneigh=int(nneigh), nx=int(nx), dropped=dropped, flags=flags[:, keep],
                        bg_mode=bg_mode, y_trace=ytr[:, keep])
+
+
+def _measure_ee(data, coeffs, *, ncuts, half, nneigh, min_signal, min_fit, plate,
+                col_range, background, progress, free_dist, reach, accept) -> Measurement:
+    d = np.asarray(data, float)
+    bg_mode = "free"
+    if str((background or {}).get("mode", "none")) == "surface":
+        d = d - np.asarray(background["image"], float)
+        bg_mode = "surface+free"
+    ny, nx = d.shape
+    coeffs = np.asarray(coeffs, float)
+    nfib = len(coeffs)
+    if nfib < 2:
+        raise ValueError("contamination needs at least two traced fibers")
+    a, b = col_range if col_range else (half, nx - half - 1)
+    cols_all = np.unique(np.linspace(a, b, int(ncuts)).round().astype(int))
+    nc = cols_all.size
+    amp = np.full((nfib, nc), np.nan)
+    mu, sig, cst, lres = amp.copy(), amp.copy(), amp.copy(), amp.copy()
+    flags = np.zeros((nfib, nc), np.int8)
+    ytr = np.full((nfib, nc), np.nan)
+    fcore = np.full(nc, np.nan); pitch = np.full(nc, np.nan); signal = np.zeros(nc)
+    nseg = np.zeros(nc, int); gfr = np.full(nc, np.nan); bfr = np.full(nc, np.nan)
+    for k, c in enumerate(cols_all):
+        c0, c1 = max(0, c - half), min(nx, c + half + 1)
+        prof = np.nanmedian(d[:, c0:c1], axis=1)
+        seeds = np.array([np.polyval(cc, c) for cc in coeffs])
+        ytr[:, k] = seeds
+        r = _measure_cut_ee(prof, seeds, ny, free_dist=free_dist, reach=reach, accept=accept)
+        amp[:, k], mu[:, k], sig[:, k], cst[:, k] = r["amp"], r["mu"], r["sigma"], r["bg_mu"]
+        lres[:, k] = r["logres"]; flags[:, k] = r["flag"]
+        pitch[k] = r["pitch"]; fcore[k] = r["f_core"]; signal[k] = r["signal"]; nseg[k] = r["nseg"]
+        if r["light"] > 0:
+            gfr[k] = r["g_light"] / r["light"]; bfr[k] = r["bg_light"] / r["light"]
+        if progress is not None:
+            progress(k + 1, nc)
+    keep = np.ones(nc, bool)
+    dropped = []
+    smax = signal.max() if signal.size else 0.0
+    for k, c in enumerate(cols_all):
+        frac_fit = float(np.isfinite(mu[:, k]).mean())
+        if smax <= 0 or signal[k] < min_signal * smax:
+            keep[k] = False; dropped.append((int(c), "low signal"))
+        elif frac_fit < min_fit:
+            keep[k] = False; dropped.append((int(c), f"only {100 * frac_fit:.0f}% of traces fitted"))
+    if not keep.any():
+        raise ValueError("contamination: no usable cross-cut (all below the signal "
+                         "or fit-fraction limits)")
+    mu_k = mu[:, keep]
+    with np.errstate(all="ignore"):
+        y_ref = 0.5 * (np.nanmin(np.nanmedian(mu_k, axis=1)) + np.nanmax(np.nanmedian(mu_k, axis=1)))
+    return Measurement(cols=cols_all[keep], amp=amp[:, keep], mu=mu_k, sigma=sig[:, keep],
+                       const=cst[:, keep], f_core=fcore[keep], pitch=pitch[keep],
+                       slit=(mu_k - y_ref) * float(plate), plate=float(plate),
+                       nneigh=int(nneigh), nx=int(nx), dropped=dropped, flags=flags[:, keep],
+                       bg_mode=bg_mode, y_trace=ytr[:, keep], fit="ee", logres=lres[:, keep],
+                       nseg=nseg[keep], g_frac=gfr[keep], bg_frac=bfr[keep], accept=float(accept))
 
 
 def fractions(m: Measurement, lo, hi, *, core_only: bool = False):
@@ -561,7 +851,10 @@ def save_measurement(m: Measurement, path: str) -> str:
              nneigh=m.nneigh, nx=m.nx,
              flags=m.flags if m.flags is not None else np.zeros(m.mu.shape, np.int8),
              bg_mode=m.bg_mode,
-             y_trace=m.y_trace if m.y_trace is not None else np.full(m.mu.shape, np.nan))
+             y_trace=m.y_trace if m.y_trace is not None else np.full(m.mu.shape, np.nan),
+             fit=m.fit, accept=m.accept,
+             **({} if m.logres is None else dict(logres=m.logres, nseg=m.nseg,
+                                                  g_frac=m.g_frac, bg_frac=m.bg_frac)))
     return path
 
 
@@ -574,7 +867,13 @@ def load_measurement(path: str) -> Measurement:
                        flags=z["flags"] if "flags" in z.files else np.zeros(z["mu"].shape, np.int8),
                        bg_mode=str(z["bg_mode"]) if "bg_mode" in z.files else "none",
                        y_trace=(z["y_trace"] if "y_trace" in z.files and np.isfinite(z["y_trace"]).any()
-                                else None))
+                                else None),
+                       fit=str(z["fit"]) if "fit" in z.files else "window",
+                       logres=z["logres"] if "logres" in z.files else None,
+                       nseg=z["nseg"] if "nseg" in z.files else None,
+                       g_frac=z["g_frac"] if "g_frac" in z.files else None,
+                       bg_frac=z["bg_frac"] if "bg_frac" in z.files else None,
+                       accept=float(z["accept"]) if "accept" in z.files else float("nan"))
 
 
 def write_table(m: Measurement, cont, encl, W, path: str) -> str:

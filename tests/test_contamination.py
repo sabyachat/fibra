@@ -18,11 +18,11 @@ coeffs = np.array([[0.0, c + 0.3] for c in centres])          # traces 0.3 px of
 
 # the Paper II measurement (Gaussian + constant in +-pitch/2): neighbour light goes
 # into the constant and narrows the width, so its contamination is a lower bound
-m0 = ct.measure(img, coeffs, ncuts=7, half=10, plate=0.1267, deblend=0)
+m0 = ct.measure(img, coeffs, ncuts=7, half=10, plate=0.1267, deblend=0, fit="window")
 assert m0.ncut == 7 and not m0.dropped, m0.dropped
 assert np.all(m0.sigma < S) and np.all(m0.const > B)
 
-m = ct.measure(img, coeffs, ncuts=7, half=10, plate=0.1267, deblend=3)
+m = ct.measure(img, coeffs, ncuts=7, half=10, plate=0.1267, deblend=3, fit="window")
 assert m.ncut == 7 and not m.dropped, m.dropped
 assert np.allclose(m.mu, centres[:, None], atol=0.05)
 assert np.allclose(m.sigma, S, atol=0.05)
@@ -98,8 +98,8 @@ for c, a in zip(cg, amps):
     img_g += a * (np.exp(-0.5 * ((yg - c) / S2) ** 2) + 0.5 * np.exp(-np.abs(yg - c) / 10.0))
 img_g += rng.normal(0, 1.0, img_g.shape)
 cf_g = np.array([[0.0, c + 0.3] for c in cg])
-mg_off = ct.measure(img_g, cf_g, ncuts=3, half=10, refit_ratio=None)
-mg = ct.measure(img_g, cf_g, ncuts=3, half=10, refit_ratio=1.15)
+mg_off = ct.measure(img_g, cf_g, ncuts=3, half=10, fit="window", refit_ratio=None)
+mg = ct.measure(img_g, cf_g, ncuts=3, half=10, fit="window", refit_ratio=1.15)
 edge = [19, 39]                                                         # gap edge, slit end
 assert (mg_off.flags == 0).all() and (mg.flags[edge] == 1).all() and (mg.flags[[5, 25]] == 0).all()
 s_in = np.median(mg.sigma[5:15])
@@ -137,10 +137,10 @@ for i in (0, 17, 39):
 # after subtracting it (as the extraction would) restores the clean values
 yy_ = np.arange(NY, dtype=float)[:, None]; xx_ = np.arange(NX, dtype=float)[None, :]
 surf = 120.0 * np.exp(-0.5 * ((yy_ - 350.0) / 220.0) ** 2) * (0.7 + 0.3 * xx_ / NX)
-m_raw = ct.measure(img + surf, coeffs, ncuts=5, half=10, deblend=3)
-m_sub = ct.measure(img + surf, coeffs, ncuts=5, half=10, deblend=3,
+m_raw = ct.measure(img + surf, coeffs, ncuts=5, half=10, fit="window", deblend=3)
+m_sub = ct.measure(img + surf, coeffs, ncuts=5, half=10, fit="window", deblend=3,
                    background={"mode": "surface", "image": surf})
-m_cln = ct.measure(img, coeffs, ncuts=5, half=10, deblend=3)
+m_cln = ct.measure(img, coeffs, ncuts=5, half=10, fit="window", deblend=3)
 assert m_sub.bg_mode == "surface" and m_raw.bg_mode == "none"
 assert np.all(m_raw.f_core < m_cln.f_core - 0.02)
 assert np.allclose(m_sub.f_core, m_cln.f_core, atol=0.005)
@@ -159,8 +159,8 @@ class _P:                                    # an extract config block
     b_niterate = 0; b_low_reject = 3.0; b_high_reject = 3.0
 spec, desc = ct.background_spec(_P, img2)
 assert spec["mode"] == "fit" and "apall" in desc
-m_fit = ct.measure(img2, cf2, ncuts=4, half=10, background=spec)
-m_nob = ct.measure(img2, cf2, ncuts=4, half=10)
+m_fit = ct.measure(img2, cf2, ncuts=4, half=10, fit="window", background=spec)
+m_nob = ct.measure(img2, cf2, ncuts=4, half=10, fit="window")
 assert m_fit.bg_mode == "fit"
 assert np.nanmax(np.abs(m_fit.const)) < 3.0 and np.nanmin(m_nob.const) > 30.0
 assert np.allclose(m_fit.sigma, S, atol=0.06) and np.all(m_fit.f_core > m_nob.f_core + 0.1)

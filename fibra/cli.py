@@ -337,11 +337,16 @@ def cmd_contam(args):
     bg, bg_desc = ct.background_spec(p, flat.data)
     print(f"[contam] fitting {len(coeffs)} traces in {args.cuts} cuts of {os.path.basename(inp)}"
           f"{' (deblending neighbours)' if args.deblend else ''}, {bg_desc}")
+    fk = ct.fit_kwargs(p)
+    if args.fit:
+        fk["fit"] = args.fit
     m = ct.measure(flat.data, coeffs, ncuts=args.cuts, plate=float(spec.plate_scale),
-                   deblend=2 if args.deblend else 0, background=bg)
+                   deblend=2 if args.deblend else 0, background=bg, **fk)
+    if ct.describe_fit(m):
+        print(f"[contam] {ct.describe_fit(m)}")
     for c, why in m.dropped:
         print(f"[contam] dropped cut x={c}: {why}")
-    if m.flags is not None and (m.flags > 0).any():
+    if m.fit == "window" and m.flags is not None and (m.flags > 0).any():
         print(f"[contam] wide fits (>1.4x the cut's median width) refitted with a sloped "
               f"background: {int((m.flags == 1).sum())}; width limited to 1.8x: "
               f"{int((m.flags == 2).sum())}; dropped: {int((m.flags == 3).sum())}")
@@ -1006,7 +1011,8 @@ def main(argv=None):
     a.add_argument("--max-width", type=float, default=None, help="with --contamination: largest half-width given (px; default 0.6 x the trace pitch)")
     a.add_argument("--threshold", type=float, default=5.0, help="map colour reference in percent (default 5); also the value --auto uses")
     a.add_argument("--no-fold", action="store_true", help="slit sections over the whole slit, halves not pooled")
-    a.add_argument("--deblend", action="store_true", help="refit each trace after removing its neighbours' Gaussians")
+    a.add_argument("--fit", choices=("ee", "window"), default=None, help="fit of the flat: ee (100%% EE: fibre-free background, core and joint Gaussians) or window (Gaussian + constant in +-pitch/2); default extract.contam_fit")
+    a.add_argument("--deblend", action="store_true", help="with --fit window: refit each trace after removing its neighbours' Gaussians")
     a.add_argument("--core-only", action="store_true", help="enclosed light without the wing loss (f_core = 1)")
     a.add_argument("--auto", action="store_true", help="same as --contamination <threshold>")
     a.add_argument("--apply", action="store_true", help="write the widths as <out>/apertures_contam.csv and set extract.aperture_file")

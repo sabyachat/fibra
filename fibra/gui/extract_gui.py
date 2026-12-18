@@ -987,7 +987,8 @@ class ExtractTuner(InteractiveStage):
             self.say(f"aperture-loss: fitting the {len(self.coeffs)} traces of the flat, {desc}…")
             self.fig.canvas.draw(); self.fig.canvas.flush_events()
             plate = float(getattr(self.spec, "plate_scale", 1.0) or 1.0)
-            m = ct.measure(self.flat.data, self.coeffs, ncuts=15, plate=plate, background=bg)
+            m = ct.measure(self.flat.data, self.coeffs, ncuts=15, plate=plate, background=bg,
+                           **ct.fit_kwargs(self.config.extract))
             out = str(getattr(self.config.paths, "output_dir", "") or "") or self.out_dir
             os.makedirs(out, exist_ok=True)
             return ct.save_measurement(m, ct.default_paths(out)["npz"])
