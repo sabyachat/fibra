@@ -501,14 +501,17 @@ class ExtractTuner(InteractiveStage):
             return                           # message already shown
         pmodel = None
         glm, jopts = None, None
-        if self.active_method == "joint" and str(getattr(p, "joint_model", "gl")).lower() == "gl":
+        if self.active_method == "joint" and str(getattr(p, "joint_model", "gl")).lower() in ("gl", "kernel"):
             try:                         # same G+L profile model as the batch run
                 from types import SimpleNamespace
                 from .. import pipeline as _pl
                 _ctx = SimpleNamespace(cfg=self.config, spec=self.spec, out=self.out_dir, ext=0)
-                self.msg.set_text("Calibrating the Gaussian + Lorentzian profile on the flat…")
+                kern = str(getattr(p, "joint_model", "gl")).lower() == "kernel"
+                self.msg.set_text("Fitting the kernel on the flat…" if kern else
+                                  "Calibrating the Gaussian + Lorentzian profile on the flat…")
                 self.fig.canvas.draw_idle(); plt.pause(0.01)
-                glm = _pl.joint_model_for(_ctx, flat_img=self.flat, flat_coeffs=self.coeffs)
+                fn = _pl.kernel_model_for if kern else _pl.joint_model_for
+                glm = fn(_ctx, flat_img=self.flat, flat_coeffs=self.coeffs)
                 jopts = _pl.joint_opts(p)
             except Exception as e:
                 self.msg.set_text(f"joint G+L profile: {e}; using the legacy joint")

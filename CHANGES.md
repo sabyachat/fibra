@@ -1,6 +1,57 @@
 # Changes
 
-## 0.2.13 (unreleased)
+## 0.2.14 (unreleased)
+
+- **Joint extraction with a kernel fitted on the flat**
+  (`extract.joint_model: kernel`, in addition to `gl` and `legacy`). The flat
+  cut at `joint_ncuts` columns is modelled as the trace positions (a delta
+  function of free amplitude at each trace centre) convolved with a sampled
+  kernel, plus a background polynomial (`joint_kernel_bg_order`). The kernel
+  has `joint_kernel_oversample` samples per row over +-`joint_kernel_reach`
+  rows (0 = the median trace spacing), unit integral per trace, and varies
+  along the slit as a Legendre series of order `joint_kernel_slit_order` in
+  the trace's slit position, so it follows any fibre image -- a flat-topped
+  core, a shoulder on a single side -- without a parametric form. Amplitudes,
+  kernel and a centre offset per trace are solved in turn by linear least
+  squares, the kernel kept smooth by a second-difference penalty
+  (`joint_kernel_smooth`, larger beyond half a pitch). The kernels and
+  offsets are stored per cut (`joint_kernel.npz`, QA `joint_kernel_qa.png`),
+  interpolated along the dispersion, and used for the science and the flat:
+  at every column the amplitudes of a group of traces are the only free
+  parameters of the joint solve (same backgrounds, variances and
+  correlation output as `gl`; header EXTRMETH joint-kernel, JNTKORD,
+  JNTKCUTS, JNTKRMS, JNTFLAG). Traces with a flat residual above
+  `joint_flag_resid` are flagged. The traceflex stage keeps using the G+L
+  model of the flat.
+- **A kernel for every trace** (`joint_kernel_per_trace`, default true):
+  after the series, the kernels of all traces are fitted together at each
+  cut in a single linear solve with the amplitudes held (three rounds of
+  kernels and amplitudes), each the series kernel plus its own correction,
+  smoothed like the series and pulled toward it with weight
+  `joint_kernel_trace_pull` (1.0). The pull makes the solve determinate: in
+  the synthetic test, without it, the other fibres' fluxes scatter by 40 %.
+  With it they come back within 1.2 % rms (series alone 1.4 %, G+L 1.2 %),
+  false flux unchanged (0.33 %). On the SMI-300 flat the residual falls from
+  0.60-0.90 % to 0.17-0.29 % of the peak and that of trace 244 from 2.6 % to
+  0.65 % (no trace flagged); about 2 s for 5 cuts.
+- A series along the slit rather than a kernel per slit zone: in a regular
+  comb, light at a neighbour's position cannot be told from that neighbour's
+  amplitude, and only the traces beside the slit gaps and at the slit ends
+  constrain it; per-zone kernels put spurious bumps at +-a pitch (false
+  flux of up to 29 % of a bright neighbour in a synthetic test), the series
+  does not. For the same reason the kernel ends at a pitch by default.
+- Synthetic test (60 fibres in three blocks, disc-convolved-Gaussian cores
+  with a single-sided shoulder growing to both slit ends, a science frame with
+  fibres 30 times brighter beside empty ones): false flux in the empty
+  fibres at most 0.34 % of the bright neighbour (G+L joint 0.08 %), other
+  fibres within 1.4 % rms of the truth (G+L 1.2 %); with
+  `joint_kernel_reach` 0.7 pitch, 0.08 % and 1.3 %. The synthetic profile
+  is the G+L model's own form, which is where G+L does best.
+- On the SMI-300 flat (5 cuts, 244 traces) the series alone leaves 0.60-0.90 %
+  of the peak, trace 244 2.6 % (flagged); the kernels carry a shoulder toward
+  the slit ends; the extraction takes about 7 s per 1000 columns.
+
+## 0.2.13 (2026-12-17)
 
 - **100% EE fit of the flat for the contamination and the aperture loss**
   (`extract.contam_fit: ee`, the new default; `fibra contam --fit`). The

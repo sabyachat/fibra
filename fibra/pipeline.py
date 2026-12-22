@@ -262,6 +262,104 @@ def _joint_gl_on(p) -> bool:
             and str(getattr(p, "joint_model", "gl") or "gl").strip().lower() == "gl")
 
 
+def _joint_kernel_on(p) -> bool:
+    """True when the extraction is the joint fit with the flat's kernel."""
+    return (str(getattr(p, "method", "")) == "joint"
+            and str(getattr(p, "joint_model", "gl") or "gl").strip().lower() == "kernel")
+
+
+def kernel_model_for(ctx, *, flat_img=None, flat_coeffs=None, verbose=True):
+    """The kernel model of every trace (:mod:`fibra.core.kernel`), fitted on
+    the trace flat (``extract.trace_flat`` or ``flatnorm.flat_path``) and
+    cached in the output dir as joint_kernel.npz (rebuilt when the flat, the
+    trace or a joint_kernel_* / joint_ncuts / joint_cut_half / joint_segment /
+    joint_flag_resid setting changes), with a QA plot joint_kernel_qa.png.
+    None when there is no flat."""
+    if flat_img is None and getattr(ctx, "_kmodel", None) is not None:
+        return ctx._kmodel
+    import hashlib
+    from .containers import Image2D
+    from .core import kernel as ck
+    p = ctx.cfg.extract
+    path = _flat_source_path(ctx.cfg) if flat_img is None else ""
+    if flat_img is None and not path:
+        print("[extract] joint kernel: no flat found (extract.trace_flat or flatnorm.flat_path); "
+              "the kernel cannot be fitted")
+        return None
+    h = hashlib.sha1()
+    if path:
+        st = os.stat(path)
+        h.update(f"{os.path.abspath(path)}|{st.st_size}|{int(st.st_mtime)}".encode())
+    else:
+        h.update(np.ascontiguousarray(np.asarray(flat_img.data, np.float32)).tobytes())
+    keys = ("joint_kernel_reach", "joint_kernel_oversample", "joint_kernel_slit_order",
+            "joint_kernel_smooth", "joint_kernel_bg_order", "joint_kernel_per_trace",
+            "joint_kernel_trace_pull", "joint_ncuts", "joint_cut_half",
+            "joint_segment", "joint_flag_resid", "joint_background", "bg2d_anchors")
+    h.update(repr([getattr(p, k, None) for k in keys]).encode())
+    if flat_img is None:
+        flat_img = _process_detproc(ctx, Image2D.read(path, ext=ctx.ext))
+    if flat_coeffs is None:
+        flat_coeffs = _flat_trace(ctx, flat_img)
+    h.update(np.asarray(flat_coeffs, float).tobytes())
+    key = h.hexdigest()[:16]
+    os.makedirs(ctx.out, exist_ok=True)
+    cache = os.path.join(ctx.out, "joint_kernel.npz")
+    kfile = cache + ".key"
+    if os.path.exists(cache) and os.path.exists(kfile) and open(kfile).read().strip() == key:
+        model = ck.KernelModel.load(cache)
+        if verbose:
+            print(f"[extract] joint kernel: reusing {os.path.basename(cache)} ({model.summary()})")
+    else:
+        data = np.asarray(flat_img.data, float)
+        if str(getattr(p, "joint_background", "gaps")).lower() == "surface":
+            from .core.background import build_surface, parse_anchors
+            anch = parse_anchors(p.bg2d_anchors)
+            if anch:
+                data = data - build_surface(data, anch, nsum=int(p.bg2d_nsum),
+                                            method=str(p.bg2d_slit_method),
+                                            order=int(p.bg2d_slit_order))
+        if verbose:
+            print(f"[extract] joint kernel: fitting the kernels of {len(flat_coeffs)} traces on "
+                  f"{os.path.basename(path) or 'the flat'} ({int(p.joint_ncuts)} cuts)")
+        model = ck.fit_flat(data, flat_coeffs, ncuts=int(p.joint_ncuts), half=int(p.joint_cut_half),
+                            reach=float(getattr(p, "joint_kernel_reach", 0.0) or 0.0),
+                            oversample=int(getattr(p, "joint_kernel_oversample", 2)),
+                            slit_order=int(getattr(p, "joint_kernel_slit_order", 4)),
+                            smooth=float(getattr(p, "joint_kernel_smooth", 0.1)),
+                            bg_order=int(getattr(p, "joint_kernel_bg_order", 2)),
+                            segment=int(p.joint_segment), mask=flat_img.mask,
+                            read_noise=float(getattr(ctx.spec, "read_noise", 3.5) or 3.5),
+                            source=path, flag_resid=float(getattr(p, "joint_flag_resid", 0.025)),
+                            per_trace=bool(getattr(p, "joint_kernel_per_trace", True)),
+                            trace_pull=float(getattr(p, "joint_kernel_trace_pull", 1.0)),
+                            verbose=verbose)
+        try:
+            model.save(cache)
+            with open(kfile, "w") as fh:
+                fh.write(key)
+            qa = ck.save_qa(model, os.path.join(ctx.out, "joint_kernel_qa.png"))
+            if verbose:
+                print(f"[extract] joint kernel: model -> {os.path.basename(cache)}"
+                      + (f", QA -> {os.path.basename(qa)}" if qa else ""))
+        except Exception as e:
+            print(f"[extract] joint kernel: model not saved ({e})")
+    if path:
+        ctx._kmodel = model
+    return model
+
+
+def _joint_profile_model(ctx, **kw):
+    """The joint extraction's profile model: G+L or kernel, by extract.joint_model;
+    None for the legacy joint or another method."""
+    p = ctx.cfg.extract
+    if _joint_gl_on(p):
+        return joint_model_for(ctx, **kw)
+    if _joint_kernel_on(p):
+        return kernel_model_for(ctx, **kw)
+    return None
+
+
 def joint_opts(p) -> dict:
     """Keyword options of :func:`fibra.core.glcomb.extract_joint_gl` from an
     ``extract`` config block."""
@@ -750,7 +848,7 @@ def _ensure_flat_rss(ctx, *, rebuild=False):
     # science's; cross-talk and aperture loss as for the science (_post_extract)
     pe = ctx.cfg.extract
     bgk = _bg_kwargs(pe) if bool(getattr(pe, "flat_background", True)) else {}
-    glm = joint_model_for(ctx) if _joint_gl_on(pe) else None
+    glm = _joint_profile_model(ctx)
     how = "boxcar"
     if glm is None and str(pe.method) == "joint":
         # legacy joint: the flat is extracted with the same joint fit as the
@@ -781,7 +879,7 @@ def _ensure_flat_rss(ctx, *, rebuild=False):
             bg2d_anchors=pe.bg2d_anchors, bg2d_nsum=pe.bg2d_nsum,
             bg2d_slit_method=pe.bg2d_slit_method, bg2d_slit_order=pe.bg2d_slit_order)
         flat_rss = _post_extract(ctx, flat_rss, coeffs, apset, aploss, crosstalk=False)
-        how = "joint-G+L-extracted"
+        how = "joint-kernel-extracted" if getattr(glm, "kind", "") == "kernel" else "joint-G+L-extracted"
     else:
         flat_rss = cext.extract_boxcar(flat_img, coeffs, lower=pe.lower, upper=pe.upper,
                                        clip_neighbours=bool(pe.clip_neighbours),
@@ -1120,13 +1218,13 @@ def _extract(ctx):
     rdnoise = float(getattr(ctx.spec, "read_noise", 3.5) or 3.5)
     apset, aploss = _aperture_setup(ctx, ctx.coeffs)
     glm = None
-    if _joint_gl_on(p):
-        glm = joint_model_for(ctx)
+    if _joint_gl_on(p) or _joint_kernel_on(p):
+        glm = _joint_profile_model(ctx)
         if glm is None:
-            print("[extract] joint G+L needs a flat; falling back to the legacy joint "
+            print("[extract] joint G+L / kernel needs a flat; falling back to the legacy joint "
                   "(extract.joint_model: legacy)")
         elif len(glm) != len(ctx.coeffs):
-            raise ValueError(f"[extract] joint G+L: the profile model has {len(glm)} traces, the "
+            raise ValueError(f"[extract] joint {p.joint_model}: the profile model has {len(glm)} traces, the "
                              f"science trace {len(ctx.coeffs)}; trace from the flat "
                              f"(extract.trace_source: flat) or fix the trace detection")
     pmodel = None if glm is not None else profile_model_for(ctx, ctx.coeffs, ctx.img.data.shape[1])

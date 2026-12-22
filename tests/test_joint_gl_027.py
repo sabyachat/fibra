@@ -256,7 +256,7 @@ def test_config_choices_and_opts():
     from fibra.gui.app import _choices_from_desc
     from fibra import pipeline as pl
     src = open(C.__file__).read()
-    want = {"joint_model": ["gl", "legacy"],
+    want = {"joint_model": ["gl", "kernel", "legacy"],
             "joint_wings": ["auto", "flat", "fixed", "none"],
             "joint_background": ["gaps", "surface", "none", "constant", "linear", "quadratic"],
             "joint_shift": ["none", "frame"]}

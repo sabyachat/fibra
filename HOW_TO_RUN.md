@@ -848,6 +848,28 @@ table):
   ends) from the residual of the traces model, so wing light in the gaps is not
   taken for background; the scattered-light halo of Paper II (~20 % of the light,
   scale ~140 rows) is carried by this background.
+* *Kernel model* (`joint_model: kernel`): no parametric profile. At
+  `joint_ncuts` columns the flat cut is modelled as the trace positions (a
+  delta of free amplitude at each trace) convolved with a sampled kernel
+  (`joint_kernel_oversample` samples per row over ±`joint_kernel_reach`
+  rows, 0 = a pitch) that varies along the slit as a Legendre series
+  (`joint_kernel_slit_order`), plus a background polynomial
+  (`joint_kernel_bg_order`); amplitudes, kernel and a centre offset per trace
+  are solved in turn, the kernel kept smooth by a second-difference penalty
+  (`joint_kernel_smooth`). The kernels follow any fibre image, a shoulder on a
+  single side included. They are stored as `joint_kernel.npz` (QA:
+  `joint_kernel_qa.png`) and used for the science and the flat: the
+  amplitudes are the only free parameters of the joint solve, with the same
+  backgrounds and variances as `gl`. With `joint_kernel_per_trace` (default
+  true) the kernels of all traces are then fitted together at each cut in a
+  single linear solve (amplitudes held, three rounds), each the series kernel
+  plus its own correction, smoothed and pulled toward the series with weight
+  `joint_kernel_trace_pull` (1.0); without the pull the flat cannot assign
+  the light between neighbours. The traceflex stage keeps measuring the
+  trace offset with the G+L model of the flat. On the SMI-300 flat the series
+  alone leaves 0.6–0.9 % of the peak (trace 244: 2.6 %, flagged); with a
+  kernel per trace 0.17–0.29 % (trace 244: 0.65 %), about 2 s for 5 cuts; the
+  extraction takes about 7 s per 1000 columns.
 * The flat is extracted with the same joint fit as the science (never boxcar,
   also for `joint_model: legacy`), so the flat field divides out the same
   profile, and the boxcar cross-talk correction is not applied after a joint
@@ -990,8 +1012,10 @@ continuum with no sky lines in it.
 | `nsum` | int | `5` | Number of dispersion columns summed when locating/tracking each trace. **Increase** for faint flats (more S/N per step); decrease if traces drift quickly. |
 | `clip_neighbours` | bool | `true` | If true, apertures are clipped at the midpoint to the neighbouring fiber to limit cross-talk. Set `false` only for widely spaced fibers. (boxcar/optimal) |
 | `fwhm` | float | `3.0` | Fiber spatial profile FWHM (px) for `optimal` and the legacy joint. Set to your measured fiber FWHM. |
+| `joint_kernel_reach`, `joint_kernel_oversample`, `joint_kernel_slit_order`, `joint_kernel_smooth`, `joint_kernel_bg_order` | float, int, int, float, int | `0`, `2`, `4`, `0.1`, `2` | `joint_model: kernel`: kernel half-extent (rows; 0 = a pitch), samples per row, Legendre order along the slit, smoothing weight, background order across the flat cut. |
+| `joint_kernel_per_trace`, `joint_kernel_trace_pull` | bool, float | `true`, `1.0` | `joint_model: kernel`: a kernel for every trace, all fitted together at each cut and pulled toward the slit series with this weight (0 = no pull). |
 | `neighbours` | int | `3` | Legacy joint only (`joint_model: legacy`): adjacent fibers coupled on each side in the banded solve. Couplings beyond are left out of the normal matrix; the SMI Lorentzian wing reaches the third neighbour, so keep 3 for SMI. |
-| `joint_model` | `gl` \| `legacy` | `gl` | `gl`: Gaussian core + Lorentzian wing per trace, calibrated on the trace flat (SMI Paper II). `legacy`: the 0.2.6 joint (Gaussian of `fwhm`, or `profile`), now with the full-inverse variance and no cross-talk correction on top. |
+| `joint_model` | `gl` \| `kernel` \| `legacy` | `gl` | `gl`: Gaussian core + Lorentzian wing per trace, calibrated on the trace flat (SMI Paper II). `kernel`: a sampled convolution kernel fitted on the trace flat and stored, the amplitudes alone free on the science. `legacy`: the 0.2.6 joint (Gaussian of `fwhm`, or `profile`), now with the full-inverse variance and no cross-talk correction on top. |
 | `joint_wings` | `auto` \| `flat` \| `fixed` \| `none` | `auto` | Source of the Lorentzian wing. `flat`: from the flat itself, with a forward model of the whole slit at every cut (see below). `fixed`: the wing of the instrument description (`wing_fl`, `wing_gamma`). `none`: Gaussian only. `auto`: `flat`. Pinhole data are never used. |
 | `joint_slit_order`, `joint_halo`, `joint_halo_q` | int, bool, float | `2`, `true`, `0.53` | Wings `flat`: Legendre order of f_l, log γ (and r_d) along the slit; include the Paper II scattered-light halo (Moffat, power-law index `joint_halo_q`) in the whole-slit model, so it is not absorbed into the wing. |
 | `joint_core` | `auto` \| `gaussian` \| `disc` | `auto` | Core of every trace (wings `flat`): `gaussian` as in Paper II; `disc` = flat-topped, the fibre-face disc (radius r_d) convolved with a Gaussian; `auto` = the one that fits the flat better at the middle cut (disc when it lowers the residual rms by more than 20 %). |

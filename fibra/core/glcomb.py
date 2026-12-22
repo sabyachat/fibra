@@ -1429,14 +1429,17 @@ def bg_order_of(background) -> int:
 
 def _solve_groups(data, bad, cen, sig, fl, gam, R, groups, order_sp, m, pitch, *,
                   gain, read_noise, bgo, clip, ridge, chunk, want_model, bgimg=None,
-                  col_step=1, rd=None):
+                  col_step=1, rd=None, profile=None):
     """One joint solve of the whole frame, group by group (see the module
     docstring). ``data`` is background-subtracted; ``bgimg`` is the background
     that was removed, added back in the noise model so its photon noise is in
     the weights and the variances. Returns flux, var, corr, mask, nclip and,
     with ``want_model``, the model image of the kept traces (ny, nx).
     ``col_step`` > 1 solves every ``col_step``-th column only (the background
-    iterations, which only need column-bin averages of the model)."""
+    iterations, which only need column-bin averages of the model).
+    ``profile(dy, S, xs)``: unit profile values (nc, nr, ns) for traces ``S``
+    at columns ``xs`` in place of the G+L profile (the kernel model of
+    :mod:`fibra.core.kernel`)."""
     ny, nx = data.shape
     nf = cen.shape[0]
     cols = np.arange(0, nx, int(max(1, col_step)))
@@ -1462,9 +1465,12 @@ def _solve_groups(data, bad, cen, sig, fl, gam, R, groups, order_sp, m, pitch, *
             B = bgimg[rc, xs[:, None]] if bgimg is not None else 0.0
             good = valid & ~bad[rc, xs[:, None]]
             dy = r[:, :, None] - cen[S][:, xs].T[:, None, :]        # (nc, nr, ns)
-            P = gl_unit(dy, sig[S][:, xs].T[:, None, :], fl[S][:, xs].T[:, None, :],
-                        gam[S][:, xs].T[:, None, :], R,
-                        None if rd is None else rd[S][:, xs].T[:, None, :])
+            if profile is not None:
+                P = profile(dy, S, xs)
+            else:
+                P = gl_unit(dy, sig[S][:, xs].T[:, None, :], fl[S][:, xs].T[:, None, :],
+                            gam[S][:, xs].T[:, None, :], R,
+                            None if rd is None else rd[S][:, xs].T[:, None, :])
             if bgo >= 0:
                 span = np.maximum(hi[xs] - lo[xs], 1)[:, None]
                 tt = 2.0 * (r - lo[xs][:, None]) / span - 1.0
@@ -1630,6 +1636,14 @@ def extract_joint_gl(image, coeffs, model: GLModel, *, gain=1.0, read_noise=3.5,
     attributes ``neighbour_corr`` (nfib, nx; correlation with the next trace up
     the slit), ``joint_shift`` and ``background_image`` carry the diagnostics."""
     from ..containers import RSS
+    if getattr(model, "kind", "") == "kernel":
+        from .kernel import extract_joint_kernel
+        return extract_joint_kernel(image, coeffs, model, gain=gain, read_noise=read_noise,
+                                    background=background, bg_iter=bg_iter, bg_step=bg_step,
+                                    surface=surface, reach=reach, margin=margin, shift=shift,
+                                    shift_range=shift_range, clip=clip, ridge=ridge,
+                                    saturation=saturation, chunk=chunk, fibermap=fibermap,
+                                    verbose=verbose)
     data = np.asarray(image.data, float)
     ny, nx = data.shape
     bad = (np.asarray(image.mask, bool) if image.mask is not None

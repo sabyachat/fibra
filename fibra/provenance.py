@@ -76,8 +76,8 @@ def stage_params(cfg, stage: str) -> dict:
                                                   float(getattr(sp, "wing_gamma", 0.0))]
                     except Exception:
                         pass
-                if out.get("method") == "joint" and str(out.get("joint_model", "gl")).lower() == "gl":
-                    # the G+L profile is calibrated on the flat: its content is data
+                if out.get("method") == "joint" and str(out.get("joint_model", "gl")).lower() in ("gl", "kernel"):
+                    # the G+L profile / kernel is calibrated on the flat: its content is data
                     fl = getattr(getattr(cfg, "flatnorm", None), "flat_path", "")
                     for cand in (out.get("trace_flat", ""), fl):
                         if cand and os.path.exists(cand):

@@ -1,5 +1,5 @@
 """Detailed parameter entries, part D: the parameters added in fibra 0.2.5 to
-0.2.13 (chip gaps, trace flexure, the joint profile model, sky-combination and
+0.2.14 (chip gaps, trace flexure, the joint profile model, sky-combination and
 zoning options, telluric airmass scaling, frame combination). Same keys as
 pdoc_a."""
 
@@ -43,8 +43,24 @@ P["traceflex.ncuts"] = dict(
     typical=r"3.")
 
 # ------------------------------------------------------------------ joint extraction
+P["extract.joint_kernel_reach"] = dict(
+    acts=r"Half-extent of the kernel in rows (\p{joint\_model} \code{kernel}); 0 means the median trace spacing.",
+    up=r"Takes in more of the wing, but light at the neighbours' positions trades off against their amplitudes away from the slit gaps and ends.",
+    down=r"The light beyond falls to the background.")
+P["extract.joint_kernel_oversample"] = dict(acts=r"Kernel samples per row (\p{joint\_model} \code{kernel}).",
+    up=r"Finer kernel; needs more sub-pixel phases among the traces, or more smoothing.")
+P["extract.joint_kernel_slit_order"] = dict(acts=r"Legendre order of the kernel's variation along the slit (\p{joint\_model} \code{kernel}).",
+    up=r"Follows faster changes along the slit; less of the constraint from the slit ends and gaps reaches the middle of the slit.",
+    typical=r"3--4 for an asymmetry growing toward both slit ends.")
+P["extract.joint_kernel_smooth"] = dict(acts=r"Weight of the second-difference penalty on the kernel, relative to the data (\p{joint\_model} \code{kernel}); the penalty grows beyond half a pitch.",
+    up=r"Smoother kernel; too large rounds the core.", down=r"The kernel follows the noise and the sparse phases.")
+P["extract.joint_kernel_per_trace"] = dict(acts=r"A kernel for every trace at every cut, all fitted together and pulled toward the slit series (\p{joint\_model} \code{kernel}); off: the slit series for every trace.",
+    works=r"Follows a trace whose image differs from its neighbours'.")
+P["extract.joint_kernel_trace_pull"] = dict(acts=r"Weight of the pull of every trace's kernel toward the slit series, relative to the data (\p{joint\_model} \code{kernel} with \p{joint\_kernel\_per\_trace}).",
+    up=r"Kernels nearer the series.", down=r"Kernels follow the flat more closely; at 0 they take up its noise and trade light with their neighbours.")
+P["extract.joint_kernel_bg_order"] = dict(acts=r"Legendre order of the background across the flat cut, fitted with the kernel (\p{joint\_model} \code{kernel}).")
 P["extract.joint_model"] = dict(
-    opts=r"\code{gl}: the profile model of Section~\ref{sec:jointgl} (core, Lorentzian wing and halo per trace, calibrated on the flat), all traces of a group solved together per column. \code{legacy}: the 0.2.6 joint, a Gaussian of \p{fwhm} or the \p{profile} model with \p{neighbours} coupled fibers.",
+    opts=r"\code{gl}: the profile model of Section~\ref{sec:jointgl} (core, Lorentzian wing and halo per trace, calibrated on the flat), all traces of a group solved together per column. \code{kernel}: a sampled convolution kernel fitted on the flat and stored, the amplitudes alone free on the science (Section~\ref{sec:jointkernel}). \code{legacy}: the 0.2.6 joint, a Gaussian of \p{fwhm} or the \p{profile} model with \p{neighbours} coupled fibers.",
     typical=r"\code{gl}.")
 P["extract.joint_wings"] = dict(
     opts=r"\code{auto} = \code{flat}. \code{flat}: wings fitted on the flat with a forward model of the whole slit at every cut (cores, wings, halo and a single constant). \code{fixed}: the wing of the instrument description (\p{wing\_fl}, \p{wing\_gamma}). \code{none}: core only.",
